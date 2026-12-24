@@ -1,0 +1,18 @@
+[Unit]
+Description=Sentinela Connect - gravador %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=SENTINELA_CAMERA=%i
+UMask=0077
+Type=simple
+WorkingDirectory=%h/sentinela-connect
+ExecStart=%h/sentinela-connect/node_modules/.bin/tsx src/recording.ts
+KillMode=mixed
+TimeoutStopSec=20s
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

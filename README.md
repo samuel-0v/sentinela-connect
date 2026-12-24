@@ -1,0 +1,112 @@
+# Sentinela Connect
+
+Gravador local e painel web para câmeras RTSP, com envio de blocos ao Google
+Drive. A instalação pública não exige Yoosee, relay privado ou pacote
+Android privado.
+
+## Requisitos e instalação
+
+### Linux
+
+Linux com Node.js 22.12 ou mais recente, npm, FFmpeg (`ffmpeg` e `ffprobe`), Git
+e Python 3. O instalador usa `apt`, `dnf` ou `pacman` quando disponíveis e pode
+instalar dependências com `sudo`.
+
+```bash
+git clone https://github.com/samuel-0v/sentinela-connect.git
+cd sentinela-connect
+bash install.sh
+```
+
+O instalador executa `npm ci`, compila o cliente e habilita o painel como serviço
+de usuário do systemd quando essa sessão estiver disponível. Depois abra
+http://127.0.0.1:8765/setup. Para instalar sem criar serviços, use
+`bash install.sh --no-service`; para testar sem alterações, use
+`SENTINELA_INSTALL_DRY_RUN=1 bash install.sh --dry-run`.
+
+Sem systemd, inicie manualmente:
+
+```bash
+npm ci
+npm run build
+PORT=8765 npm start
+```
+
+### Termux (Android ARM64)
+
+Instale o Termux de uma fonte confiável, mantenha o projeto no armazenamento
+privado do Termux e tenha espaço para os vídeos. No Termux:
+
+```bash
+pkg update
+pkg install git
+git clone https://github.com/samuel-0v/sentinela-connect.git
+cd sentinela-connect
+bash install-termux.sh
+```
+
+O instalador instala Node.js, Python, FFmpeg e runit, compila o cliente e cria a
+supervisão local. Abra http://127.0.0.1:8765/setup. Para simular sem instalar
+pacotes nem iniciar serviços, use `SENTINELA_INSTALL_DRY_RUN=1 bash install-termux.sh`.
+O início após reinicialização depende do Termux:Boot instalado pela mesma origem
+do Termux; abra-o uma vez e permita execução em segundo plano.
+
+## Primeiro acesso e operação
+
+1. Crie a senha local (mínimo de 10 caracteres).
+2. No assistente, escolha as fontes de vídeo. Yoosee é opcional; RTSP funciona
+   independentemente dele.
+3. Autorize o Google Drive com um OAuth próprio e escolha a pasta de destino;
+   essa etapa é obrigatória para concluir o assistente. Veja [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md).
+4. Escolha a retenção: `Nunca excluir`, 7, 15, 30, 60 ou 90 dias. A exclusão é
+   permanente para arquivos antigos do app na conta escolhida.
+5. Em **Câmeras**, configure o RTSP com IP privado, senha e, se necessário,
+   usuário, porta e caminho. Os padrões são `admin`, `554` e `/onvif1`; teste
+   vídeo e áudio antes de salvar.
+6. Salve, abra **Câmeras** e use **Iniciar gravação**. Salvar a configuração não
+   inicia captura automaticamente.
+
+O painel local fica em http://127.0.0.1:8765. Use **Pausar todas** para interromper
+captura e envios; arquivos pendentes permanecem na fila. **Iniciar com o sistema**
+é uma preferência separada por câmera.
+
+## Como os arquivos são tratados
+
+O gravador mantém segmentos de aproximadamente um minuto, sem recodificar o vídeo
+RTSP, e agrupa dez minutos em um bloco MKV para o Drive. O áudio é normalizado
+para AAC mono a 48 kHz. A reprodução no navegador prepara MP4 sob demanda.
+
+Segmentos locais confirmados no Drive são mantidos por cerca de uma hora. Em
+falha de rede, ficam na fila; a captura pausa quando a fila local atinge o limite
+de segurança. A retenção do Drive é a opção escolhida no assistente; `Nunca
+excluir` desativa a exclusão automática.
+
+## Comandos úteis
+
+```bash
+npm run recorders:status
+npm run recorders:pause
+systemctl --user status camera-app-web.service camera-app-recorder.service
+journalctl --user -u camera-app-recorder.service -f
+systemctl --user try-restart camera-app-web.service camera-app-recorder.service
+```
+
+Para desenvolvimento, `npm run dev:client` inicia o Vite e `npm run dev` inicia o
+servidor. `npm run demo` usa dados fictícios na porta 8767; `npm run trial` isola
+uma configuração de teste. Não use esses modos para gravar dados reais.
+
+## Limitações públicas
+
+- O acesso padrão escuta apenas em `127.0.0.1`; não há domínio, túnel ou HTTPS
+  público pronto.
+- RTSP exige câmera acessível na rede local e credenciais corretas. O teste não
+  descobre automaticamente câmeras genéricas.
+- Yoosee, relay remoto e descoberta proprietária são opcionais e dependem de
+  arquivos que não acompanham este repositório.
+- Termux depende de permissões de bateria, rede e execução em segundo plano do
+  aparelho; não é uma garantia de disponibilidade 24/7.
+- As configurações e tokens ficam em `data/`; proteja essa pasta e faça backup
+  separado. Não publique JSON OAuth, senhas ou vídeos.
+
+Consulte [segurança](SECURITY.md), [Termux](deploy/termux/README.md) e
+[roadmap](ROADMAP.md).

@@ -1,0 +1,17 @@
+[Unit]
+Description=Sentinela Connect - gravação por minuto e Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/sentinela-connect
+ExecStart=%h/sentinela-connect/node_modules/.bin/tsx src/recording.ts
+KillMode=mixed
+TimeoutStopSec=20s
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

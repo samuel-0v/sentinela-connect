@@ -1,0 +1,16 @@
+[Unit]
+Description=Sentinela Connect - página Fastify e React
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/sentinela-connect
+Environment=PORT=8765
+ExecStart=%h/sentinela-connect/node_modules/.bin/tsx src/server.ts
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

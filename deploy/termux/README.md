@@ -1,0 +1,75 @@
+# Sentinela Connect no Termux
+
+Este caminho suporta Android ARM64 com Termux e câmeras RTSP acessíveis pela
+rede local. Ele não exige os módulos privados Yoosee e não inclui garantia de
+execução contínua: Android pode suspender processos por bateria ou memória.
+
+## Instalação reproduzível
+
+Instale Termux de uma origem confiável, mantenha o checkout em `$HOME` do Termux
+(não em armazenamento compartilhado) e execute:
+
+```bash
+pkg update
+pkg install git
+git clone https://github.com/samuel-0v/sentinela-connect.git
+cd sentinela-connect
+bash install-termux.sh
+```
+
+O instalador instala `nodejs-lts`, Python, FFmpeg e runit, executa `npm ci` e
+`npm run build`, cria a supervisão do painel e registra o script do Termux:Boot.
+Para uma simulação sem instalar pacotes ou iniciar serviços:
+
+```bash
+SENTINELA_INSTALL_DRY_RUN=1 bash install-termux.sh
+```
+
+O painel fica em http://127.0.0.1:8765/setup. Crie a senha local, configure uma
+fonte RTSP e, depois de salvar, use **Iniciar gravação** na tela Câmeras. O
+assistente usa `admin`, porta `554` e `/onvif1` quando esses campos ficam vazios.
+
+## Operação
+
+Para iniciar ou verificar o painel manualmente:
+
+```bash
+sh ~/sentinela-connect/deploy/termux/start.sh
+cd ~/sentinela-connect
+SENTINELA_TERMUX=1 node scripts/recorders.js status
+```
+
+O instalador registra `~/.termux/boot/50-sentinela`.
+Instale o Termux:Boot da mesma origem do Termux, abra-o uma vez e permita que o
+Termux funcione em segundo plano. O script usa `termux-wake-lock`; monitore
+bateria e temperatura e execute `termux-wake-unlock` quando encerrar a captura.
+
+O runit supervisiona o painel e os gravadores em `data/services/`. Para verificar
+o supervisor:
+
+```bash
+sv status "$HOME/sentinela-connect/data/services/web"
+sv status "$HOME/sentinela-connect/data/services/guard"
+```
+
+## Drive e dados
+
+O OAuth do Drive é configurado pelo assistente com um projeto próprio. Consulte
+[GOOGLE-DRIVE.md](../../GOOGLE-DRIVE.md). Tokens, senhas, perfis e vídeos ficam
+em `data/`, com permissões restritas; não mova essa pasta para armazenamento
+compartilhado nem publique seus arquivos.
+
+## Limitações
+
+- A instalação pública oferece RTSP local, painel, gravação e envio ao Drive.
+- Não há HTTPS/LAN público configurado por padrão, IP fixo, domínio ou túnel.
+  O endereço `127.0.0.1` é intencional; não presuma que o painel seja acessível
+  de outro aparelho.
+- Yoosee, relay e descoberta proprietária só funcionam se os componentes privados
+  forem adicionados manualmente; eles não são baixados pelo instalador.
+- A retenção do Drive é escolhida no assistente (`Nunca excluir`, 7, 15, 30, 60
+  ou 90 dias). `Nunca excluir` é o padrão de novas instalações; exclusões são
+  permanentes para arquivos antigos do app na conta escolhida.
+- O Android pode interromper processos em segundo plano. Para gravação importante,
+  mantenha o aparelho alimentado, exclua o app das otimizações de bateria e
+  confirme periodicamente o estado com `sv`.
