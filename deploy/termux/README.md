@@ -17,12 +17,32 @@ cd sentinela-connect
 bash install-termux.sh
 ```
 
-O instalador instala `nodejs-lts`, Python, FFmpeg e runit, executa `npm ci` e
-`npm run build`, cria a supervisão do painel e registra o script do Termux:Boot.
+O instalador instala somente dependências ausentes (`nodejs-lts`, Python, FFmpeg
+e runit), executa `npm ci`, chama o Vite diretamente para o cliente e transpila
+os arquivos TypeScript de servidor um a um com `typescript.transpileModule`.
+No Android não é feita a checagem completa de tipos do projeto. Depois cria a
+supervisão do painel e registra o script do Termux:Boot.
 Para uma simulação sem instalar pacotes ou iniciar serviços:
 
 ```bash
 SENTINELA_INSTALL_DRY_RUN=1 bash install-termux.sh
+```
+
+Para validar em uma pasta nova, sem `data/` nem `node_modules/`, use o modo
+isolado. Ele exige que Node/npm, FFmpeg e as demais dependências já estejam
+instalados, usa um cache separado, não chama `pkg`, não inicia serviços e não
+instala o Termux:Boot:
+
+```bash
+bash install-termux.sh --isolated
+```
+
+O teste manual do servidor usa uma porta descartável:
+
+```bash
+PORT=18765 SENTINELA_TERMUX=1 node src/server.js
+# Em outra sessão do Termux
+curl http://127.0.0.1:18765/api/health
 ```
 
 O painel fica em http://127.0.0.1:8765/setup. Crie a senha local, configure uma

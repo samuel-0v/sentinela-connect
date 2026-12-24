@@ -32,6 +32,7 @@
 !/scripts/
 /scripts/*
 !/scripts/*.sh
+!/scripts/build-termux.mjs
 !/scripts/*.ts
 !/deploy/
 /deploy/*

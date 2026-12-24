@@ -51,6 +51,20 @@ pacotes nem iniciar serviços, use `SENTINELA_INSTALL_DRY_RUN=1 bash install-ter
 O início após reinicialização depende do Termux:Boot instalado pela mesma origem
 do Termux; abra-o uma vez e permita execução em segundo plano.
 
+No Android, o instalador usa Vite diretamente e transpila cada arquivo TypeScript
+do servidor com `typescript.transpileModule`, sem a checagem completa de tipos do
+projeto. Ele instala apenas dependências ausentes e executa `npm ci`. Para uma
+validação isolada em pasta nova, sem `data/` ou `node_modules/`, use
+`bash install-termux.sh --isolated`: esse modo exige as
+dependências já presentes, usa cache separado, não chama `pkg`, não inicia serviços
+nem registra o Termux:Boot. Para testar manualmente:
+
+```bash
+PORT=18765 SENTINELA_TERMUX=1 node src/server.js
+# Em outra sessão do Termux
+curl http://127.0.0.1:18765/api/health
+```
+
 ## Primeiro acesso e operação
 
 1. Crie a senha local (mínimo de 10 caracteres).
