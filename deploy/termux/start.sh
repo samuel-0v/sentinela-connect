@@ -4,6 +4,11 @@ umask 077
 ROOT=${SENTINELA_DIR:-$HOME/sentinela-connect}
 cd "$ROOT"
 export SENTINELA_TERMUX=1 PORT=${PORT:-8765}
+if [ -f deploy/termux/install-alerts.sh ]; then
+  SENTINELA_DIR="$ROOT" sh deploy/termux/install-alerts.sh
+else
+  SENTINELA_DIR="$ROOT" sh install-alerts.sh
+fi
 mkdir -p data/services/web/log/events
 if [ ! -e data/services/web/run ]; then
   if [ -f src/server.js ]; then

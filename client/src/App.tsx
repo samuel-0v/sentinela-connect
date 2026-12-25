@@ -2,8 +2,9 @@ import { Playback, Live } from './Viewer';
 import { api } from './api';
 import Setup from './Setup';
 import { Cameras, type Device } from './Cameras';
+import Alerts from './Alerts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cctv, ChevronRight, Clock3, KeyRound, LockKeyhole, LogOut, Moon, Radio, Settings, Sun } from 'lucide-react';
+import { Bell, Cctv, ChevronRight, Clock3, KeyRound, LockKeyhole, LogOut, Moon, Radio, Settings, Sun } from 'lucide-react';
 
 function Logo({ href, onClick }: { href: string; onClick?: React.MouseEventHandler<HTMLAnchorElement> }) {
   return <a className="logo" href={href} onClick={onClick}>
@@ -59,7 +60,7 @@ function Login({ onSuccess, create, demo, trial, theme, toggleTheme }: {
   </div>;
 }
 
-type Screen = 'playback' | 'live' | 'cameras' | 'settings' | 'setup';
+type Screen = 'playback' | 'live' | 'cameras' | 'settings' | 'setup' | 'alerts';
 type Theme = 'light' | 'dark';
 
 const screenPaths: Record<Screen, string> = {
@@ -67,6 +68,7 @@ const screenPaths: Record<Screen, string> = {
   live: '/live',
   playback: '/recordings',
   settings: '/setup?view=ajustes',
+  alerts: '/notifications',
   setup: '/setup',
 };
 const navigation = [
@@ -74,11 +76,13 @@ const navigation = [
   ['live', 'Ao vivo', Radio],
   ['playback', 'Gravações', Clock3],
   ['settings', 'Ajustes', Settings],
+  ['alerts', 'Notificações', Bell],
 ] as const;
 
 function route(): Screen {
   if (location.pathname === '/live') return 'live';
   if (location.pathname === '/recordings') return 'playback';
+  if (location.pathname === '/notifications') return 'alerts';
   if (location.pathname === '/setup') {
     return new URLSearchParams(location.search).get('view') === 'ajustes' ? 'settings' : 'setup';
   }
@@ -214,7 +218,7 @@ export default function App() {
     <div className="workspace">
       {logoutError && <p className="panel-error" role="alert">{logoutError}</p>}
       {!trial && error && <p className="panel-error" role="alert">{error}</p>}
-      {trial || screen === 'setup' ? wizard : screen === 'settings' ?
+      {trial || screen === 'setup' ? wizard : screen === 'alerts' ? <Alerts /> : screen === 'settings' ?
         <main className="content compact settings">
           <div className="title"><h1>Ajustes</h1></div>
           <div className="settings-list">

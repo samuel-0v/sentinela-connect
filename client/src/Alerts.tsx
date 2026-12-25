@@ -1,0 +1,36 @@
+import { useEffect, useState } from 'react';
+import { Bell, Check, CircleAlert, Copy, Eye, EyeOff, History, Send } from 'lucide-react';
+import { api } from './api';
+import './alerts.css';
+
+type Incident={camera:string;type:string;message:string;startedAt:string;endedAt:string|null};
+type Config={enabled:boolean;topic:string;offlineMinutes:number;reminderMinutes:number;reportTime:string;events:Record<string,boolean>};
+type Data={config:Config;status:{updatedAt:string|null;pending:number;lastError:string;incidents:Incident[]}};
+const labels:Record<string,string>={offline:'Câmera desconectada',recovery:'Câmera reconectada',drive:'Falha ou atraso no Drive',auth:'Autorização expirada', 'google-auth':'Autorização Google expirada','yoosee-auth':'Sessão Yoosee expirada',storage:'Pouco armazenamento',stuck:'Gravador travado',corrupt:'Gravação inválida',daily:'Resumo diário'};
+const date=(v:string|null)=>v?new Date(v).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—';
+export default function Alerts(){
+ const [data,setData]=useState<Data|null>(null),[busy,setBusy]=useState(true),[saving,setSaving]=useState(false),[show,setShow]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
+ async function load(){try{setData(await api<Data>('/api/alerts'));setError('')}catch(e){setError(e instanceof Error?e.message:'Não foi possível carregar alertas')}finally{setBusy(false)}}
+ useEffect(()=>{void load();const timer=window.setInterval(()=>{void api<Data>('/api/alerts').then(next=>setData(current=>current?{...current,status:next.status}:next)).catch(()=>{});},15000);return()=>window.clearInterval(timer)},[]);
+ function change(p:Partial<Config>){if(data)setData({...data,config:{...data.config,...p}})}
+ async function save(){if(!data)return;setSaving(true);setMessage('');setError('');try{setData(await api<Data>('/api/alerts',{method:'PUT',body:JSON.stringify(data.config)}));setMessage('Preferências salvas.')}catch(e){setError(e instanceof Error?e.message:'Falha ao salvar')}finally{setSaving(false)}}
+ async function test(){setSaving(true);setMessage('');setError('');try{await api('/api/alerts/test',{method:'POST',body:'{}'});setMessage('Notificação de teste enviada.')}catch(e){setError(e instanceof Error?e.message:'Falha ao enviar teste')}finally{setSaving(false)}}
+ async function copy(){if(!data?.config.topic)return;try{await navigator.clipboard.writeText(data.config.topic);setMessage('Tópico copiado. No app ntfy, toque em + e assine este tópico.')}catch{setMessage(`No app ntfy, toque em + e assine o tópico ${data.config.topic}.`)}}
+ if(busy)return <main className="content alerts-page"><div className="boot">Carregando notificações…</div></main>;
+ if(error&&!data)return <main className="content alerts-page"><p role="alert" className="form-error">{error}</p><button className="primary" onClick={()=>void load()}>Tentar novamente</button></main>;
+ if(!data)return null;
+ return <main className="content alerts-page"><header className="alerts-head"><div className="alerts-mark"><Bell size={24}/></div><div><h1>Notificações</h1><p>Receba avisos quando as câmeras ou os envios precisarem de atenção.</p></div></header>
+ {message&&<p className="alerts-message" role="status"><Check size={17}/>{message}</p>}{error&&<p className="alerts-error" role="alert">{error}</p>}
+ <div className="alerts-layout"><section className="alerts-card"><div className="alerts-card-head"><div><h2>Entrega por ntfy</h2><p>O tópico identifica seu canal de notificações.</p></div><label className="alerts-switch"><input type="checkbox" checked={data.config.enabled} onChange={e=>change({enabled:e.target.checked})}/><span>{data.config.enabled?'Ativado':'Desativado'}</span></label></div>
+ <div className="topic-box"><label htmlFor="ntfy-topic">Tópico ntfy</label><div className="topic-control"><input id="ntfy-topic" readOnly value={show?data.config.topic:'••••••••••••••••••••••••'} aria-label="Tópico ntfy"/><button type="button" className="icon-action" aria-label={show?'Ocultar tópico':'Mostrar tópico'} onClick={()=>setShow(!show)}>{show?<EyeOff size={18}/>:<Eye size={18}/>}</button><button type="button" className="icon-action" aria-label="Copiar tópico para assinar" title="Copiar tópico para assinar" onClick={()=>void copy()}><Copy size={18}/></button></div><small className="topic-help">No aplicativo ntfy, toque em + e assine o tópico copiado.</small></div>
+ {data.status.updatedAt&&Date.now()-Date.parse(data.status.updatedAt)>90000&&<p className="alerts-error" role="status">Monitor sem atualização recente. Confira se o serviço de alertas está ativo.</p>}
+ {!data.status.updatedAt&&<p className="alerts-note" role="status">O monitor ainda não publicou seu primeiro estado. Os registros aparecem quando o serviço inicia.</p>}
+ <p className="alerts-note"><CircleAlert size={17}/>O ntfy.sh é um serviço público. O nome do tópico funciona como segredo. Mantenha-o privado. As mensagens não incluem vídeo, senha ou endereço IP.</p>
+ <div className="alerts-fields"><label>Alertar após desconexão<select value={data.config.offlineMinutes} onChange={e=>change({offlineMinutes:Number(e.target.value)})}>{[1,2,3,5,10,15,30,60].map(n=><option key={n} value={n}>{n} min</option>)}</select></label><label>Lembrete durante a queda<select value={data.config.reminderMinutes} onChange={e=>change({reminderMinutes:Number(e.target.value)})}><option value="0">Desativado</option><option value="60">A cada hora</option></select></label><label>Resumo diário<input type="time" value={data.config.reportTime} onChange={e=>change({reportTime:e.target.value})}/></label></div>
+ <div className="alerts-events"><h3>Eventos</h3>{Object.keys(data.config.events).map(key=><label className="alerts-event" key={key}><span>{labels[key]||key}</span><input type="checkbox" checked={data.config.events[key]!==false} onChange={e=>change({events:{...data.config.events,[key]:e.target.checked}})}/></label>)}</div>
+ <div className="alerts-actions"><button type="button" onClick={()=>void test()} disabled={saving||!data.config.topic}><Send size={16}/>Enviar teste</button><button type="button" className="primary" onClick={()=>void save()} disabled={saving}>{saving?'Salvando…':'Salvar preferências'}</button></div></section>
+ <section className="alerts-card alerts-history"><div className="alerts-card-head"><div><h2><History size={19}/>Histórico</h2><p>{data.status.incidents.length} eventos recentes</p></div>{data.status.pending>0&&<span className="alerts-pending">{data.status.pending} pendente(s)</span>}</div>
+ {data.status.lastError&&<p className="alerts-error">Última falha de notificação: {data.status.lastError}</p>}
+ {!data.status.incidents.length?<div className="alerts-empty"><Check size={22}/><p>Nenhum incidente registrado ainda.</p></div>:<div className="incident-list">{data.status.incidents.map((item,i)=><article className="incident" key={item.startedAt+item.type+i}><span className={'incident-dot '+(item.endedAt?'resolved':'open')}/><div><strong>{item.camera} · {labels[item.type]||item.type}</strong><p>{item.message}</p><small>{date(item.startedAt)}{item.endedAt?` · Resolvido ${date(item.endedAt)}`:' · Em andamento'}</small></div></article>)}</div>}
+ <small className="alerts-updated">Estado atualizado {date(data.status.updatedAt)}</small></section></div></main>
+}

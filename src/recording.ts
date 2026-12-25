@@ -192,7 +192,7 @@ async function uploadClosedBucketsInner(): Promise<void> {
     uploaded[stamp(new Date(start))] = { id: info.id, at: new Date().toISOString() };
     saveUploaded(uploaded);
     fs.rmSync(file, { force: true });
-    console.log('Enviado ao Drive:', path.basename(file), info.id);
+    console.log('Enviado ao Drive:', path.basename(file), info.id, 'Tamanho:', info.size, 'bytes');
   }
   for (const clip of clips) {
     if (shouldDeleteLocal(clip, now, uploaded)) fs.rmSync(clip.path, { force: true });
@@ -243,7 +243,12 @@ export function startCapture(selection: Selection): Promise<boolean> {
         if(line && !line.includes('://') && !line.includes('@'))console.error(camera,'FFmpeg',line.slice(0,180));
       }
     });
-    feed?.stderr.resume();
+    // Forward only the fixed marker. Cloud library and camera diagnostics may contain secrets.
+    if (feed?.stderr) {
+      createInterface({ input: feed.stderr }).on('line', line => {
+        if (line === 'ALERTA_YOOSEE_SESSAO') console.error(camera, line);
+      });
+    }
     feed?.on('error', () => child.kill('SIGTERM'));
     feed?.stdout.pipe(child.stdin);
     let restored = false;

@@ -12,7 +12,7 @@ cp deploy/termux/sd_session.py "$out/data/yoosee-test/"
 cloud=data/yoosee-test/yoosee_cloud
 cp "$cloud"/{const.py,login.py,cloud_devices.py,app_keys.json} "$out/$cloud/"
 cp "$cloud"/gwell/*.py "$out/$cloud/gwell/"
-cp deploy/termux/{start.sh,install.sh,boot.sh,lan-cert.py,guard.py,install-guard.sh} "$out/"
+cp deploy/termux/{start.sh,install.sh,boot.sh,lan-cert.py,guard.py,install-guard.sh,alerts.py,install-alerts.sh} "$out/"
 node_modules/.bin/esbuild $(find src -maxdepth 1 -name "*.ts" ! -name "*.test.ts") scripts/recorders.ts --platform=node --format=esm --target=node22 --outdir="$out" --outbase=.
 (cd "$out" && npm ci --offline --ignore-scripts --omit=dev --no-audit --no-fund)
 install -Dm700 data/termux-build/go2rtc-android "$out/bin/go2rtc"

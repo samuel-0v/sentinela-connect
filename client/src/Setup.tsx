@@ -19,6 +19,7 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
   const [clientFile,setClientFile]=useState<File>();
   const [drive,setDrive]=useState<Drive>(),[folder,setFolder]=useState('Sentinela');
   const [retentionDays,setRetentionDays]=useState(0);
+  const [modernRtsp,setModernRtsp]=useState(demo);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[login,setLogin]=useState(trial),[yooseeAvailable,setYooseeAvailable]=useState(true);
   const [probes,setProbes]=useState<Record<string,{busy:boolean;video?:boolean;audio?:boolean;message?:string}>>({});
   const [found,setFound]=useState<number>(),[waiting,setWaiting]=useState(false),[done,setDone]=useState(false);
@@ -31,6 +32,7 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
   useEffect(()=>{void run(async()=>{
     const state=await api<{cameras:Row[];yooseeAvailable?:boolean;retentionDays?:number}>('');
     setYooseeAvailable(state.yooseeAvailable !== false);
+    setModernRtsp(demo||state.retentionDays!==undefined);
     if (retentionOptions.includes(state.retentionDays||0)) setRetentionDays(state.retentionDays||0);
     setRows(state.cameras.map(r=>({...r,originalHost:r.host})));
   });},[]);
@@ -102,7 +104,7 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
     }
     if(step<3)return move(step+1);
     void run(async()=>{
-      await api('/save',{cameras:rows,folder,email:drive?.email,changed:!!drive?.pending,retentionDays});
+      await api('/save',{cameras:rows,folder,email:drive?.email,changed:!!drive?.pending,...(modernRtsp?{retentionDays}:{})});
       setRows(rows.map(r=>({...r,password:''})));setDone(true);
     });
   }
@@ -133,8 +135,8 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
       {drive?.available===false&&<label>Credenciais do aplicativo Google Desktop (.json)<input type="file" accept=".json,application/json" onChange={e=>setClientFile(e.target.files?.[0])}/><small>Selecione o arquivo do projeto OAuth apenas na primeira configuração deste computador.</small></label>}
       <label>Pasta no Meu Drive<input required maxLength={80} value={folder} onChange={e=>setFolder(e.target.value)}/></label>
       <p>Uma pasta privada será criada se necessário. Os arquivos antigos não serão movidos.</p>
-      <label>Retenção no Drive<select value={retentionDays} onChange={e=>setRetentionDays(Number(e.target.value))}>{retentionOptions.map(days=><option value={days} key={days}>{days===0?'Nunca excluir':days+' dias'}</option>)}</select></label>
-      <p>Ao excluir, os arquivos antigos deste app na conta escolhida também podem ser removidos permanentemente. Use “Nunca excluir” para novas instalações se preferir gerenciar isso manualmente.</p>
+      {modernRtsp&&<><label>Retenção no Drive<select value={retentionDays} onChange={e=>setRetentionDays(Number(e.target.value))}>{retentionOptions.map(days=><option value={days} key={days}>{days===0?'Nunca excluir':days+' dias'}</option>)}</select></label>
+      <p>Ao excluir, os arquivos antigos deste app na conta escolhida também podem ser removidos permanentemente. Use “Nunca excluir” para novas instalações se preferir gerenciar isso manualmente.</p></>}
     </>}
     {step===2&&<>
       <h2><Settings2/>Nomes e conexão</h2><p>RTSP é independente do Yoosee. Usuário, porta e caminho são opcionais: usamos <strong>admin</strong>, <strong>554</strong> e <strong>/onvif1</strong> quando ficarem em branco.</p>
@@ -142,11 +144,11 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
         <div className="setup-fields"><label>Nome<input required maxLength={32} value={r.name} onChange={e=>update(r.id,{name:e.target.value,customName:true})}/></label>
         <label>Modo<select value={r.mode} onChange={e=>update(r.id,{mode:e.target.value})}>{Object.entries(modes).map(([m,title])=><option key={m} disabled={!r.deviceId&&m!=='rtsp'} value={m}>{title}</option>)}</select></label></div>
         <div className="setup-fields"><label>IP local RTSP<input required={r.mode!=='yoosee'} placeholder="192.168.1.20" value={r.host} onChange={e=>update(r.id,{host:e.target.value.trim()})}/></label>
-        <label>Usuário RTSP <small>padrão: admin</small><input autoComplete="username" placeholder="admin" value={r.username||''} onChange={e=>update(r.id,{username:e.target.value})}/></label></div>
-        <div className="setup-fields"><label>Porta <small>padrão: 554</small><input inputMode="numeric" placeholder="554" value={r.port??''} onChange={e=>update(r.id,{port:e.target.value})}/></label>
+        {modernRtsp&&<label>Usuário RTSP <small>padrão: admin</small><input autoComplete="username" placeholder="admin" value={r.username||''} onChange={e=>update(r.id,{username:e.target.value})}/></label>}</div>
+        {modernRtsp&&<div className="setup-fields"><label>Porta <small>padrão: 554</small><input inputMode="numeric" placeholder="554" value={r.port??''} onChange={e=>update(r.id,{port:e.target.value})}/></label>
         <label>Caminho do stream <small>padrão: /onvif1</small><input placeholder="/onvif1" value={r.streamPath||''} onChange={e=>update(r.id,{streamPath:e.target.value})}/></label>
-        <label>Senha RTSP<input type="password" autoComplete="new-password" placeholder={r.saved&&r.host===r.originalHost?'Manter a senha atual':'Senha da câmera'} value={r.password||''} onChange={e=>update(r.id,{password:e.target.value})}/></label></div>
-        {r.mode==='rtsp'&&<div className="probe-row"><button type="button" disabled={busy||!r.host||probes[r.id]?.busy} onClick={()=>void probe(r)}><Video size={16}/>{probes[r.id]?.busy?'Testando…':'Testar vídeo e áudio'}</button>{probes[r.id]&&!probes[r.id].busy&&!probes[r.id].message&&<small className="probe-ok"><Video size={14}/>Vídeo {probes[r.id].video?'OK':'não detectado'} · <Volume2 size={14}/>Áudio {probes[r.id].audio?'OK':'não detectado'}</small>}{probes[r.id]?.message&&<small className="probe-error">{probes[r.id].message}</small>}</div>}
+        <label>Senha RTSP<input type="password" autoComplete="new-password" placeholder={r.saved&&r.host===r.originalHost?'Manter a senha atual':'Senha da câmera'} value={r.password||''} onChange={e=>update(r.id,{password:e.target.value})}/></label></div>}
+        {modernRtsp&&r.mode==='rtsp'&&<div className="probe-row"><button type="button" disabled={busy||!r.host||probes[r.id]?.busy} onClick={()=>void probe(r)}><Video size={16}/>{probes[r.id]?.busy?'Testando…':'Testar vídeo e áudio'}</button>{probes[r.id]&&!probes[r.id].busy&&!probes[r.id].message&&<small className="probe-ok"><Video size={14}/>Vídeo {probes[r.id].video?'OK':'não detectado'} · <Volume2 size={14}/>Áudio {probes[r.id].audio?'OK':'não detectado'}</small>}{probes[r.id]?.message&&<small className="probe-error">{probes[r.id].message}</small>}</div>}
         {r.yooseeName&&r.name!==r.yooseeName&&<button type="button" onClick={()=>update(r.id,{name:r.yooseeName,customName:false})}>Usar nome do Yoosee · {r.yooseeName}</button>}
         {r.added&&<button type="button" onClick={()=>setRows(rows.filter(x=>x.id!==r.id))}>Remover da configuração</button>}
       </fieldset>)}
@@ -157,9 +159,9 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
       <p>Confira o destino e as câmeras. Salvar mantém os gravadores pausados.</p>
       <div className="setup-row">Google Drive<strong>{drive?.email}</strong></div>
       <div className="setup-row">Pasta<strong>{folder}</strong></div>
-      <div className="setup-row">Retenção<strong>{retentionDays===0?'Nunca excluir':retentionDays+' dias'}</strong></div>
+      <div className="setup-row">Retenção<strong>{modernRtsp?(retentionDays===0?'Nunca excluir':retentionDays+' dias'):'30 dias (configuração atual)'}</strong></div>
       {rows.map(r=><div className="setup-row" key={r.id}>{r.name}<strong>{modes[r.mode]}{r.mode!=='yoosee'?' · '+r.host:''}</strong></div>)}
-      <p>Segmentos de 1 minuto, envio em blocos de 10 minutos e retenção de {retentionDays===0?'nunca excluir':retentionDays+' dias'} no Drive. A qualidade segue o stream escolhido da câmera; este assistente não faz transcodificação.</p>
+      <p>Segmentos de 1 minuto, envio em blocos de 10 minutos e retenção de {modernRtsp?(retentionDays===0?'nunca excluir':retentionDays+' dias'):'30 dias'} no Drive. A qualidade segue o stream escolhido da câmera; este assistente não faz transcodificação.</p>
       <p>Depois de salvar, abra <strong>Câmeras</strong> e escolha <strong>Iniciar gravação</strong> para começar a captura e o envio.</p>
       {trial?<p>Ao salvar, o Connect verificará a pasta no Drive real e poderá criá-la se ela não existir. Esta configuração não será aplicada ao gravador principal.</p>:(drive?.pending||folder!==drive?.folder)&&<p>Ao retomar, os arquivos pendentes irão para o destino acima. A página pública mantém a restrição à conta original.</p>}
       {!paused&&<p role="alert">Pause todas as câmeras no painel antes de salvar.</p>}

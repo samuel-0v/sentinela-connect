@@ -9,7 +9,7 @@ package = types.ModuleType("yoosee_cloud")
 package.__path__ = [str(root / "yoosee_cloud")]
 sys.modules["yoosee_cloud"] = package
 import sd_session
-from yoosee_cloud.gwell.iot_session import IotSession
+from yoosee_cloud.gwell.iot_session import IotAuthError, IotSession
 from yoosee_cloud.gwell.iot_call import IotCall
 from yoosee_cloud.gwell.av import VideoUnit
 from yoosee_cloud.gwell.playback import units_fmp4
@@ -19,10 +19,15 @@ logging.disable(logging.CRITICAL)
 async def record(folder, continuous=False, stream=False):
     account = sd_session.load()
     if not account:
+        print("ALERTA_YOOSEE_SESSAO", file=sys.stderr, flush=True)
         raise RuntimeError("Sessão ausente")
     session = IotSession(account)
     try:
-        await asyncio.wait_for(session.start(), 40)
+        try:
+            await asyncio.wait_for(session.start(), 40)
+        except IotAuthError:
+            print("ALERTA_YOOSEE_SESSAO", file=sys.stderr, flush=True)
+            raise
         device_id = int(os.getenv("YOOSEE_DEVICE_ID") or (root / "sala-id.txt").read_text().strip())
         camera = next((d for d in session.devices if d.device_id == device_id), None)
         if camera is None or not camera.online:

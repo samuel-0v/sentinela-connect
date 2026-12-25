@@ -93,3 +93,12 @@ compartilhado nem publique seus arquivos.
 - O Android pode interromper processos em segundo plano. Para gravação importante,
   mantenha o aparelho alimentado, exclua o app das otimizações de bateria e
   confirme periodicamente o estado com `sv`.
+
+## Monitor de alertas
+
+A instalação normal registra o serviço independente `alerts` no runit. O modo
+`--isolated` não inicia serviços. Confira o estado com
+`sv status "$HOME/sentinela-connect/data/services/alerts"`.
+Para assinar o tópico e testar o recebimento, consulte
+[Notificações no celular](../../README.md#notificações-no-celular).
+O monitor não abre transmissões nem controla os gravadores.

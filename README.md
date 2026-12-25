@@ -124,3 +124,39 @@ uma configuração de teste. Não use esses modos para gravar dados reais.
 
 Consulte [segurança](SECURITY.md), [Termux](deploy/termux/README.md) e
 [roadmap](ROADMAP.md).
+
+## Notificações no celular
+
+O monitor verifica os gravadores a cada 15 segundos e mantém os 100 incidentes
+mais recentes no painel. A entrega pelo ntfy começa desativada.
+
+1. Abra **Notificações** no painel autenticado do Sentinela Connect.
+2. Copie o tópico. No aplicativo ntfy do aparelho que receberá os avisos,
+   toque em **+**, mantenha o servidor `ntfy.sh` e cole o nome do tópico.
+3. Autorize notificações no aparelho. No painel, clique em **Enviar teste**.
+4. Depois de confirmar o recebimento, ative a entrega e salve as preferências.
+
+O tópico é aleatório e público. Quem souber o nome pode ler e publicar mensagens.
+Não compartilhe o tópico, capturas de tela com o nome revelado ou a pasta
+`data/alerts/`. Os avisos externos usam identificadores genéricos. O histórico
+no painel mostra os nomes configurados.
+
+O primeiro aviso de queda ocorre após dois minutos sem um novo segmento fechado,
+por padrão. Ao voltar a gravar, o monitor informa a recuperação. O lembrete por
+hora é opcional. A pausa manual suspende a detecção de queda. O monitor verifica
+também blocos pendentes 20 minutos após o fechamento do intervalo, autorizações
+recusadas com indicação explícita, gravações preservadas para revisão, intervenções
+do supervisor do Termux e espaço livre abaixo de 10 GiB.
+
+O resumo das 08h considera o dia anterior no fuso configurado, por padrão
+America/Sao_Paulo. A disponibilidade é estimada somente no período monitorado.
+O volume enviado aparece quando todos os envios do dia têm tamanho registrado.
+Falhas de entrega entram numa fila local limitada a 100 avisos. Desativar a
+entrega limpa a fila. O monitor local não consegue avisar enquanto o aparelho
+estiver desligado ou totalmente sem internet.
+
+No Linux, confira `systemctl --user status sentinela-alerts.service`. Sem systemd,
+o monitor depende de informações dos gravadores que podem estar indisponíveis.
+No Termux, use `sv status "$HOME/sentinela-connect/data/services/alerts"`.
+Os testes usam uma entrega simulada e dados temporários. Para executá-los,
+rode `python3 -B deploy/termux/test_alerts.py` e `npm test`.

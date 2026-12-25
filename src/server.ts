@@ -8,7 +8,8 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { initDemo,changePassword,firstRun, createAdmin, checkLogin, loginUsername, sessionCookie, validSession } from './auth.js';
-import { trial,cookieName,demo,cameraHost, localDay, root, setupDirs } from './config.js';
+import { trial,cookieName,demo,cameraHost, dataDir, localDay, root, setupDirs } from './config.js';
+import { alertsRoutes } from './alerts.js';
 import { listDay } from './drive.js';
 import {touchRtc} from "./rtc.js";
 import { webRtc, liveFile, startLive, stopLive } from './live.js';
@@ -55,6 +56,7 @@ if(demo)server.addHook('preHandler',async(request,reply)=>{
 });
 
 if(!demo)setupRoutes(server,port);
+if (!demo && !trial) alertsRoutes(server, dataDir, path.join(root, 'dist', 'index.html'));
 server.get('/api/health', async () => ({ ok: true,demo,trial,firstRun:firstRun() }));
 server.post<{ Body: { username?: string; password?: string; create?: boolean } }>('/api/login', async (request, reply) => {
   const ip = request.ip;

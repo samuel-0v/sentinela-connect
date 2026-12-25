@@ -1,0 +1,16 @@
+[Unit]
+Description=Sentinela Connect - monitor de alertas
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/sentinela-connect
+ExecStart=/usr/bin/env python3 -B deploy/termux/alerts.py --root .
+Restart=always
+RestartSec=15
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
