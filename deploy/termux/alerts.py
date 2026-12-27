@@ -187,6 +187,97 @@ def log_events(data, camera, memory, termux, now):
     return events
 
 
+def inspect_minute(file):
+    """None indicates confirmed unusable video. Operational failures must raise."""
+    if file.stat().st_size == 0:
+        return None
+    result = subprocess.run([
+        'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-count_packets',
+        '-show_entries', 'stream=nb_read_packets:format=duration', '-of', 'json', str(file)
+    ], capture_output=True, timeout=10)
+    if result.returncode == 1 and b'Invalid data found when processing input' in result.stderr:
+        return None
+    result.check_returncode()
+    if result.stderr.strip():
+        raise ValueError('Leitura de vídeo inconclusiva')
+    doc = json.loads(result.stdout)
+    streams = doc['streams']
+    if not streams or streams[0].get('nb_read_packets') in (None, 'N/A', '0'):
+        return None
+    duration = float(doc['format']['duration'])
+    if not 0 < duration < 86400:
+        raise ValueError('Duração inconclusiva')
+    return duration
+
+
+def identity(info):
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
+def isolate_block(folder, key, now):
+    """Only process stable, closed blocks already rejected by the recorder."""
+    start = stamp(key)
+    end = start + BUNDLE_SECONDS
+    if not start or now < end + 90 or key in read_json(folder / 'uploaded.json'):
+        return
+    minutes = folder / 'minutes'
+    files = sorted(p for p in minutes.glob('*.mkv') if STAMP.fullmatch(p.stem))
+    if not files or stamp(files[-1].stem) < end:
+        return
+    group = [p for p in files if start <= stamp(p.stem) < end]
+    if not group or any(p.is_symlink() or not p.is_file() for p in group):
+        return
+    stats = {p: p.stat() for p in group}
+    if any(s.st_mtime > now - 60 for s in stats.values()):
+        return
+    bad, seconds = [], 0.0
+    for p in group:
+        length = inspect_minute(p)
+        if length is None:
+            bad.append(p)
+        elif stats[p].st_size >= 1024:
+            seconds += length
+    if not bad or any(identity(p.stat()) != identity(st) for p, st in stats.items()):
+        return
+    quarantine = folder / 'quarantine' / 'unplayable'
+    quarantine.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Persist before moving. A restart can resume an incomplete isolation.
+    record = quarantine / (key + '.json')
+    item = {'files': {p.name: identity(stats[p]) for p in bad}, 'seconds': round(seconds)}
+    write_json(record, item)
+    finish_isolation(folder, item)
+    return item
+
+
+def finish_isolation(folder, item):
+    for name in item['files']:
+        if not re.fullmatch(r'\d{8}T\d{6}Z\.mkv', name):
+            raise ValueError('Nome inválido')
+        source = folder / 'minutes' / name
+        target = folder / 'quarantine' / 'unplayable' / name
+        if source.exists() and (source.is_symlink() or identity(source.stat()) != item['files'][name]):
+            raise ValueError('Segmento alterado')
+        if target.is_symlink():
+            raise ValueError('Destino inválido')
+        if target.exists():
+            if source.exists() or identity(target.stat()) != item['files'][name]:
+                raise ValueError('Conflito de quarentena')
+            continue
+        # The monitor holds the exclusive lock. Rename on the same filesystem
+        # preserves the inode and requires no hard-link support on Android.
+        source.rename(target)
+
+
+def recovery_text(key, item, uploaded):
+    seconds = item['seconds']
+    gap = max(0, BUNDLE_SECONDS - seconds)
+    status = 'Enviado ao Drive' if uploaded else ('Aguardando envio' if seconds else 'Sem vídeo recuperável')
+    return (f"Bloco de {local_time(stamp(key))}. {status}. "
+            f"Vídeo válido: {seconds // 60}min{seconds % 60:02d}s. "
+            f"Déficit estimado: {gap // 60}min{gap % 60:02d}s. "
+            f"Arquivos isolados: {len(item['files'])}.")
+
+
 def pending_buckets(camera_dir, now, last_closed):
     receipts = read_json(camera_dir / 'uploaded.json')
     blocks = set()
@@ -257,6 +348,47 @@ class Monitor:
                 self.enqueue('recovery' if event == 'offline' else event,
                              f'{label} • {recovered} Retorno em {local_time(now)}. Duração aproximada: {minutes} min.')
 
+    def recover(self, camera, folder, memory, now):
+        pending = memory.get('review', {})
+        if not pending:
+            return
+        receipts = read_json(folder / 'uploaded.json')
+        receipts = {k: v for k, v in receipts.items() if isinstance(v, dict) and v.get('id')}
+        attempted = False
+        for key, entry in list(pending.items()):
+            if key not in receipts and (attempted or entry.get('next', 0) > now):
+                continue
+            record = folder / 'quarantine' / 'unplayable' / (key + '.json')
+            try:
+                item = read_json(record)
+                if key not in receipts:
+                    entry['next'] = now + 300
+                    if item:
+                        finish_isolation(folder, item)
+                    elif entry['count'] >= 2:
+                        attempted = True
+                        item = isolate_block(folder, key, now)
+                    else:
+                        entry['next'] = now + 30
+                if item:
+                    sent = bool(receipts.get(key, {}).get('id'))
+                    text = recovery_text(key, item, sent)
+                    if sent or (not entry.get('announced') and f'{camera}/corrupt' in self.open):
+                        self.enqueue('corrupt', f'{generic_camera(camera)} • {text}')
+                    entry['announced'] = True
+                    entry['message'] = text
+                    if sent and len(pending) == 1 and f'{camera}/corrupt' in self.open:
+                        self.open[f'{camera}/corrupt']['message'] = text
+                    elif sent:
+                        self.history.append(dict(camera=camera, type='corrupt', message=text,
+                                                 startedAt=iso(entry['since']), endedAt=iso(now)))
+                if key in receipts:
+                    del pending[key]
+                    if not pending:
+                        memory.pop('corruptAt', None)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                entry['next'] = now + 300
+
     def observe(self, camera, folder, now):
         memory = self.cameras.setdefault(camera, {})
         service = recorder_state(self.data, camera, self.termux)
@@ -291,6 +423,12 @@ class Monitor:
                 memory['googleAuth'] = at
             if 'Segmento preservado para revisão:' in message:
                 memory['corruptAt'] = at
+                rejected = re.search(r'Segmento preservado para revisão: (\d{8}T\d{6}Z) ', message)
+                if rejected and stamp(rejected[1]):
+                    bucket = stamp(rejected[1]) // BUNDLE_SECONDS * BUNDLE_SECONDS
+                    key = datetime.fromtimestamp(bucket, timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+                    entry = memory.setdefault('review', {}).setdefault(key, {'count': 0, 'since': at})
+                    entry['count'] += 1
         counts = self.totals.setdefault(datetime.fromtimestamp(now, REPORT_ZONE).date().isoformat(), {}).setdefault(camera, {})
         previous = memory.get('observed', now)
         elapsed = now - previous if memory.get('wasOn') and service == 'on' else 0
@@ -334,11 +472,13 @@ class Monitor:
             if interval and now - last >= interval and now - current.get('reminderAt', last) >= interval:
                 self.enqueue('offline', f'{generic_camera(camera)} • Gravação ainda interrompida. {local_time(now)}.', 4)
                 current['reminderAt'] = now
+        self.recover(camera, folder, memory, now)
         backlog = pending_buckets(folder, now, memory.get('lastClosed'))
         delayed = any(now >= bucket + BUNDLE_SECONDS + DRIVE_DELAY for bucket in backlog)
         drive_open = f'{camera}/drive' in self.open
         self.incident(camera, 'drive', 'drive', delayed or drive_open and bool(backlog), now, 'Envio ao Drive atrasado em pelo menos 20 minutos.',
-                      'Blocos atrasados enviados ao Drive.')
+                      'Fila de envio normalizada. Há blocos em revisão.' if memory.get('review')
+                      else 'Blocos atrasados enviados ao Drive.')
         for kind, key, message in [
             ('yoosee-auth', 'yooseeAuth', 'Sessão Yoosee indisponível. Confira a autorização.'),
             ('google-auth', 'googleAuth', 'Autorização do Google recusada. Confira a conexão ao Drive.'),
@@ -346,8 +486,12 @@ class Monitor:
             at = memory.get(key, 0)
             self.incident(camera, kind, 'auth', bool(at), now, message, started=at)
         at = memory.get('corruptAt', 0)
-        self.incident(camera, 'corrupt', 'corrupt', bool(at and now - at <= 600), now,
-                      'Segmento preservado para revisão local.', started=at)
+        review = memory.get('review', {})
+        detail = next((v['message'] for v in review.values() if 'message' in v), None)
+        self.incident(camera, 'corrupt', 'corrupt', bool(review or at and now - at <= 600), now,
+                      detail or 'Segmento preservado para revisão local.', started=at)
+        if detail:
+            self.open[f'{camera}/corrupt']['message'] = detail
         if offline and not memory.get('wasOffline'):
             counts['outages'] = counts.get('outages', 0) + 1
         memory['wasOffline'] = offline

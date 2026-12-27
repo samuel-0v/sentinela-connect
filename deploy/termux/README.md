@@ -102,3 +102,23 @@ A instalação normal registra o serviço independente `alerts` no runit. O modo
 Para assinar o tópico e testar o recebimento, consulte
 [Notificações no celular](../../README.md#notificações-no-celular).
 O monitor não abre transmissões nem controla os gravadores.
+
+### Recuperação de blocos com vídeo inválido
+
+O monitor trabalha mesmo com as notificações externas desativadas. Após duas
+rejeições do gravador, ele aguarda pelo menos 90 segundos após o fim do bloco
+de dez minutos, um segmento mais recente em outro bloco e arquivos estáveis
+há pelo menos um minuto. O FFprobe confere os pacotes de vídeo. Uma falha
+operacional na leitura adia a análise sem mover os arquivos.
+
+Os segmentos confirmados como ilegíveis ou sem vídeo ficam em
+`quarantine/unplayable/` na pasta de dados da câmera, junto com um registro
+JSON do bloco em UTC. Esses originais ficam disponíveis para revisão manual
+e não expiram com os segmentos enviados. Acompanhe o espaço livre.
+
+O gravador envia os trechos restantes no ciclo normal. O monitor aguarda
+o comprovante em `uploaded.json` para encerrar o incidente. Se nenhum vídeo
+for aproveitável, o alerta de corrupção permanece aberto para revisão.
+O déficit é a diferença entre 600 segundos e a soma das durações válidas,
+limitada a zero no mínimo. Lacunas de conexão, sobreposições e diferenças
+no relógio da câmera podem afetar essa estimativa.

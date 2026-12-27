@@ -211,5 +211,81 @@ class AlertsTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
 
 
+    def recovery_files(self):
+        self.now = 1800000000
+        self.tick()
+        key = datetime.fromtimestamp(self.now - 2400, timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        files = []
+        for offset in (-2400, -2340, -1800):
+            name = datetime.fromtimestamp(self.now + offset, timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            f = self.cam / 'minutes' / (name + '.mkv')
+            f.write_bytes(b'x' * 4096)
+            alerts.os.utime(f, (self.now - 900,) * 2)
+            files.append(f)
+        return key, files
+
+    def test_isolation_waits_for_receipt_after_restart(self):
+        key, (good, bad, active) = self.recovery_files()
+        with patch.object(alerts, 'inspect_minute', side_effect=[42, None]) as probe:
+            for i in range(2):
+                self.event(self.now + 30, 'Segmento preservado para revisão: ' + bad.stem + ' Vídeo sem quadros')
+                self.tick(30)
+            self.assertEqual(probe.call_count, 2)
+        self.assertTrue(good.exists() and active.exists())
+        self.assertFalse(bad.exists())
+        self.assertEqual((self.cam / 'quarantine' / 'unplayable' / bad.name).read_bytes(), b'x' * 4096)
+        self.mon = alerts.Monitor(self.root, True, self.deliver, self.connectivity)
+        self.tick(700)
+        self.assertIn('camera2/corrupt', self.mon.open)
+        (self.cam / 'uploaded.json').write_text(json.dumps({key: {'id': 'ok'}}))
+        self.tick(15)
+        self.assertNotIn('camera2/corrupt', self.mon.open)
+        self.assertNotIn('camera2/drive', self.mon.open)
+        self.assertTrue(any('9min18s' in i['message'] and 'Enviado' in i['message'] for i in self.mon.history))
+
+    def test_all_unusable_no_false_upload(self):
+        key, (_, _, active) = self.recovery_files()
+        with patch.object(alerts, 'inspect_minute', return_value=None):
+            item = alerts.isolate_block(self.cam, key, self.now)
+        self.assertIn('Sem vídeo recuperável', alerts.recovery_text(key, item, False))
+        self.assertTrue(active.exists())
+        self.assertFalse((self.cam / 'uploaded.json').exists())
+
+    def test_no_drive_success_for_fully_quarantined_block(self):
+        key, (_, bad, _) = self.recovery_files()
+        with patch.object(alerts, 'inspect_minute', return_value=None):
+            for _ in range(2):
+                self.event(self.now + 30, 'Segmento preservado para revisão: ' + bad.stem + ' Vídeo sem quadros')
+                self.tick(30)
+            self.tick(15)
+        self.assertIn('Sem vídeo recuperável', self.mon.open['camera2/corrupt']['message'])
+        messages = [x[1] for x in self.sent] + [x['text'] for x in self.mon.queue]
+        self.assertTrue(any('Fila de envio normalizada' in text for text in messages))
+        self.assertFalse(any('enviados ao Drive' in text for text in messages))
+
+    def test_ffprobe_read_error_is_not_missing_video(self):
+        _, (good, _, _) = self.recovery_files()
+        result = alerts.subprocess.CompletedProcess([], 0, b'{"streams":[]}', b'Input/output error')
+        with patch.object(alerts.subprocess, 'run', return_value=result):
+            with self.assertRaises(ValueError):
+                alerts.inspect_minute(good)
+
+    def test_transient_error_and_last_block_untouched(self):
+        key, files = self.recovery_files()
+        with patch.object(alerts, 'inspect_minute', side_effect=OSError('timeout')):
+            with self.assertRaises(OSError):
+                alerts.isolate_block(self.cam, key, self.now)
+            self.assertIsNone(alerts.isolate_block(self.cam, files[-1].stem, self.now))
+        self.assertTrue(all(p.exists() for p in files))
+
+    def test_resume_never_moves_replacement(self):
+        key, (_, bad, _) = self.recovery_files()
+        with patch.object(alerts, 'inspect_minute', side_effect=[42, None]):
+            item = alerts.isolate_block(self.cam, key, self.now)
+        bad.write_bytes(b'new video')
+        with self.assertRaises(ValueError):
+            alerts.finish_isolation(self.cam, item)
+        self.assertEqual(bad.read_bytes(), b'new video')
+
 if __name__ == '__main__':
     unittest.main()
