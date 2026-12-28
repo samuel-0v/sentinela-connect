@@ -84,6 +84,19 @@ O painel local fica em http://127.0.0.1:8765. Use **Pausar todas** para interrom
 captura e envios; arquivos pendentes permanecem na fila. **Iniciar com o sistema**
 é uma preferência separada por câmera.
 
+## Transmissão ao vivo compartilhada
+
+O modo experimental permite que vários espectadores assistam à mesma câmera
+sem abrir outra conexão com a fonte. O painel usa um conversor por câmera e
+qualidade. Com WebRTC habilitado, o navegador tenta a conexão de baixa
+latência e recorre ao HLS se ela falhar.
+
+Esse modo vem desligado. Ele requer gravação ativa e configuração conjunta
+do painel e dos gravadores. O WebRTC também requer o binário opcional
+`bin/go2rtc`. Consulte o [guia de configuração, testes e reversão](SHARED-HLS.md)
+antes de alterar os serviços. Os testes com mídia sintética dispensam câmeras
+e credenciais do Drive.
+
 ## Como os arquivos são tratados
 
 O gravador mantém segmentos de aproximadamente um minuto, sem recodificar o vídeo

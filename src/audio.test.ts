@@ -48,3 +48,16 @@ test('remove atraso acumulado no primeiro pacote AAC sem perder amostras', async
   const samples = (file: string) => execFileSync('ffmpeg',['-v','error','-i',file,'-map','0:a','-f','s16le','-']);
   assert.deepEqual(samples(fixed),samples(source));
 });
+
+test('RTSP não injeta silêncio desde zero quando recebe áudio com tempo inicial alto', async()=>{
+  const {rtspAudio}=await import('./audio.js');
+  const file=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i',
+    'sine=frequency=440:sample_rate=48000:duration=2,asetpts=PTS+5/TB',
+    '-copyts',...rtspAudio,'-f','matroska','pipe:1']);
+  const pts=execFileSync('ffprobe',['-v','error','-select_streams','a','-show_entries',
+    'packet=pts_time','-of','csv=p=0','pipe:0'],{input:file}).toString().trim().split('\n').map(Number);
+  assert.ok(pts.length>90 && pts.length<100);
+  assert.equal(pts[0],0);
+  assert.ok(Math.abs(pts.at(-1)!-2)<0.04);
+  assert.ok(pts.slice(1).every((v,i)=>v>pts[i]));
+});

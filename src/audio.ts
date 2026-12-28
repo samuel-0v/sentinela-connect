@@ -5,6 +5,10 @@ import { promisify } from 'node:util';
 // Prefer UDP while allowing TCP fallback in the same FFmpeg invocation.
 export const rtspInput = ['-rtsp_transport', 'udp+tcp', '-use_wallclock_as_timestamps', '1'];
 export const encodeAudio = ['-c:a', 'aac', '-ac', '1', '-ar', '48000', '-b:a', '48k'];
+// A resampler reset must not insert silence all the way back to stream zero.
+// Count encoded samples separately so the audio clock cannot jump backwards.
+export const rtspAudio = ['-map', '0:a:0?', '-af', 'aresample=48000:async=1000', ...encodeAudio,
+  '-bsf:a', 'setts=pts=N*1024:dts=N*1024'];
 export const cameraAudio = ['-map', '0:a:0?', '-af', 'aresample=48000:async=1000:first_pts=0', ...encodeAudio];
 export const copyAudio = ['-map', '0:a:0?', '-c:a', 'copy'];
 
