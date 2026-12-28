@@ -1,3 +1,4 @@
+import {SharedHls,sharedEnabled} from './shared-live.js';
 import {startRtc,stopRtc} from './rtc.js';
 import {profile} from './panel.js';
 import { cameraAudio, rtspInput } from './audio.js';
@@ -7,6 +8,12 @@ import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { cameraHost, liveDir, root, setupDirs } from './config.js';
 import { rtspFromProfile } from './rtsp.js';
+
+import {lanAddress,sameLan} from './lan.js';
+const sharedRtcEnabled=sharedEnabled && process.env.SENTINELA_SHARED_RTC==='1'
+  && (!lanAddress || sameLan(lanAddress,lanAddress));
+const rtcCameras=new Set((process.env.SENTINELA_SHARED_RTC_CAMERAS ?? 'sala').split(',').map(id=>id.trim()));
+export const sharedHls = new SharedHls(liveDir,30000,sharedRtcEnabled ? lanAddress || '127.0.0.1' : undefined,rtcCameras);
 
 type LiveSession = { process: ChildProcess; dir: string; lastAccess: number };
 const sessions = new Map<string, LiveSession>();
@@ -20,11 +27,13 @@ function input(camera:ReturnType<typeof profile>,remote:boolean) {
 }
 
 export function webRtc(quality:string,camera:ReturnType<typeof profile>,remote:boolean,offer:string,signal:AbortSignal){
+  if(sharedEnabled)return sharedHls.offer(camera.id,quality==='main'?'main':'sub',offer,signal);
   return startRtc(input(camera,remote),remote?String(camera.config.deviceId || ''):undefined,quality==='main'?960:640,offer,signal);
 }
 
 export function startLive(quality: 'sub' | 'main' = 'sub', camera = profile(), remote = false) {
   setupDirs();
+  if(sharedEnabled) return sharedHls.start(camera.id,quality);
   const id = crypto.randomBytes(16).toString('hex');
   const dir = path.join(liveDir, id);
   fs.mkdirSync(dir, { mode: 0o700 });
@@ -51,6 +60,7 @@ export function startLive(quality: 'sub' | 'main' = 'sub', camera = profile(), r
 }
 
 export function liveFile(id: string, name: string): string | null {
+  if(sharedEnabled) return sharedHls.file(id,name);
   if (!/^[a-f0-9]{32}$/.test(id) || !/^(index\.m3u8|seg\d{5}\.ts)$/.test(name)) return null;
   const session = sessions.get(id);
   if (!session) return null;
@@ -61,6 +71,7 @@ export function liveFile(id: string, name: string): string | null {
 
 export function stopLive(id: string): boolean {
   const session = sessions.get(id);
+  if(sharedEnabled) return sharedHls.stop(id);
   if (!session) return stopRtc(id);
   session.process.kill('SIGTERM');
   sessions.delete(id);
@@ -68,5 +79,6 @@ export function stopLive(id: string): boolean {
 }
 
 setInterval(() => {
+  if(sharedEnabled) sharedHls.expire();
   for (const [id, session] of sessions) if (Date.now() - session.lastAccess > 45000) stopLive(id);
 }, 15000).unref();

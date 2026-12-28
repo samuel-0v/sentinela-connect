@@ -1,10 +1,11 @@
 export async function connectRtc(video:HTMLVideoElement,camera:string,quality:string,signal:AbortSignal,onLost:()=>void) {
   const pc=new RTCPeerConnection({iceServers:[]});
   const media=new MediaStream();
-  let id:string|undefined, timer:number|undefined, closed=false;
+  let id:string|undefined, timer:number|undefined, watchdog:number|undefined, closed=false;
   function close(){
     closed=true;
     window.clearInterval(timer);
+    window.clearInterval(watchdog);
     pc.close();
     if(video.srcObject===media)video.srcObject=null;
     if(id)void fetch('/api/live/'+id,{method:'DELETE',keepalive:true}).catch(()=>{});
@@ -37,6 +38,16 @@ export async function connectRtc(video:HTMLVideoElement,camera:string,quality:st
     }
     signal.throwIfAborted();
     pc.onconnectionstatechange=()=>{if(!closed&&pc.connectionState==='failed')onLost()};
+    // ICE can remain connected when only the video source stalls.
+    let frames=video.getVideoPlaybackQuality?.().totalVideoFrames;
+    let progress=performance.now();
+    watchdog=window.setInterval(()=>{
+      const current=video.getVideoPlaybackQuality?.().totalVideoFrames;
+      if(video.paused || document.hidden || current===undefined || current!==frames){
+        frames=current;
+        progress=performance.now();
+      }else if(!closed && performance.now()-progress>9000)onLost();
+    },1500);
     timer=window.setInterval(async()=>{
       try{
         const res=await fetch('/api/live/'+id+'/keep',{method:'POST',signal});

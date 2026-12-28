@@ -3,7 +3,7 @@ import {Cctv, ChevronRight, Cloud, CloudCheck, CloudOff, CloudUpload, RefreshCw,
 
 type Mode = 'auto'|'rtsp'|'yoosee';
 export type Device = {
-  id:string; name:string; autostart:boolean;unsent:number; active:boolean; recording:boolean; mode:Mode; modes:Mode[];
+  sharedLive?:{viewers:number;encoders:number;rtc?:boolean}; id:string; name:string; autostart:boolean;unsent:number; active:boolean; recording:boolean; mode:Mode; modes:Mode[];
   source?:Mode; latest?:number; lastUpload?:string; pending:number; drive:boolean; retries:number|null;
   history:{type:string;source?:Mode;at:number}[];
 };
