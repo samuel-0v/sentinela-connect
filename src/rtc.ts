@@ -58,7 +58,7 @@ export async function startRtc(input:string[],device:string|undefined,width:numb
     const base='http://'+local+':'+http+'/api/';
     fs.mkdirSync(work,{mode:0o700});
     fs.writeFileSync(config,JSON.stringify({
-      modules:['api','rtsp','webrtc','streams'],
+      app:{modules:['api','rtsp','webrtc']},
       api:{listen:local+':'+http,username:'live',password,local_auth:true},
       rtsp:{listen:local+':'+rtsp},streams:{[id]:[]},
       webrtc:{listen:local+':'+ice,ice_servers:[],candidates:[local+':'+ice],filters:{loopback:true,ips:[local]}}

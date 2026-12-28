@@ -72,6 +72,14 @@ sv status "$HOME/sentinela-connect/data/services/web"
 sv status "$HOME/sentinela-connect/data/services/guard"
 ```
 
+## Transmissão compartilhada
+
+O instalador padrão mantém esse modo desligado. Consulte o
+[guia de WebRTC e HLS](../../SHARED-HLS.md) para configurar o painel e os
+gravadores do runit. HLS pode funcionar sem go2rtc. Para WebRTC, providencie
+um executável compatível com Android ARM64 em `bin/go2rtc` e valide a
+conectividade local antes de habilitar outras câmeras.
+
 ## Drive e dados
 
 O OAuth do Drive é configurado pelo assistente com um projeto próprio. Consulte

@@ -1,3 +1,4 @@
+import {sharedEnabled} from './shared-live.js';
 import {serveLan,lanAddress} from './lan.js';
 import {demoApi,demoComplete} from './demo.js';
 import { clearSetup, setupRoutes } from './setup.js';
@@ -12,7 +13,7 @@ import { trial,cookieName,demo,cameraHost, dataDir, localDay, root, setupDirs } 
 import { alertsRoutes } from './alerts.js';
 import { listDay } from './drive.js';
 import {touchRtc} from "./rtc.js";
-import { webRtc, liveFile, startLive, stopLive } from './live.js';
+import { sharedHls, webRtc, liveFile, startLive, stopLive } from './live.js';
 import { preparePreview, previewFile, previewStatus } from './media.js';
 import { listMinutes, localStatus } from './recording.js';
 
@@ -97,7 +98,9 @@ server.get('/api/status', async () => ({ local: localStatus(), cameraHost: profi
 
 server.get('/api/cameras', async (_request, reply) => {
   reply.header('Cache-Control','no-store');
-  return Promise.all(profiles().map(overview));
+  return Promise.all(profiles().map(async id=>({
+    ...await overview(id), sharedLive:sharedEnabled ? {...sharedHls.stats(id),rtc:sharedHls.rtcEnabled(id)} : undefined
+  })));
 });
 server.post<{Params:{id:string};Body:{action:string;mode?:string;name?:string}}>('/api/cameras/:id', async (request,reply) => {
   if (!request.headers.origin || !request.headers['content-type']?.startsWith('application/json'))
@@ -167,8 +170,10 @@ server.post<{ Body: { quality?: 'sub' | 'main'; camera?: string; offer?:string }
   if (!profiles().includes(id)) return reply.code(400).send({error:'Câmera inválida'});
   const status = await overview(id);
   const remote = status.mode === 'yoosee' || status.source === 'yoosee';
+  if(sharedEnabled && !status.active) return reply.code(409).send({error:'Inicie a gravação para assistir ao vivo.'});
   if(typeof request.body?.offer==='string'){
-    if(request.protocol==='https')return reply.code(409).send({error:'Use HLS na rede local'});
+    if(sharedEnabled ? !sharedHls.rtcEnabled(id) : request.protocol==='https')return reply.code(409).send({error:'Use HLS na rede local'});
+    reply.header('Cache-Control','no-store');
     const controller=new AbortController();
     reply.raw.once('close',()=>{if(!reply.raw.writableEnded)controller.abort()});
     try{return reply.code(201).send(await webRtc(quality,profile(id),remote,request.body.offer,controller.signal))}
@@ -176,7 +181,7 @@ server.post<{ Body: { quality?: 'sub' | 'main'; camera?: string; offer?:string }
   }
   return reply.code(201).send(startLive(quality,profile(id),remote));
 });
-server.post<{Params:{id:string}}>('/api/live/:id/keep',async req=>({active:touchRtc(req.params.id)}));
+server.post<{Params:{id:string}}>('/api/live/:id/keep',async req=>({active:sharedEnabled?sharedHls.keep(req.params.id):touchRtc(req.params.id)}));
 server.delete<{ Params: { id: string } }>('/api/live/:id', async (request) => ({ stopped: stopLive(request.params.id) }));
 server.get<{ Params: { id: string; name: string } }>('/api/live/:id/:name', async (request, reply) => {
   const { id, name } = request.params;
@@ -207,6 +212,9 @@ server.get('/setup', async (_request, reply) => reply.type('text/html').send(fs.
 server.get('/cameras', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
 server.get('/recordings', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
 
+if(sharedEnabled)for(const signal of ['SIGTERM','SIGINT'] as const){
+  process.once(signal,()=>{sharedHls.close();process.exit(0)});
+}
 await server.listen({ host: '127.0.0.1', port });
 
 serveLan(server,port);
