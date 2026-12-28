@@ -56,7 +56,8 @@ npm run build && node --import tsx scripts/test-shared-rtc.ts
 O teste gera HEVC e AAC em diretório temporário. Não inicia serviços,
 não lê credenciais e não envia dados ao Drive. Abre 1, 3 e 5 páginas no
 Chromium, verifica áudio decodificado e as duas qualidades, inspeciona HLS
-e MKV com ffprobe e derruba o conversor temporário para verificar a troca
+e MKV com ffprobe, revoga uma sessão com a aba aberta e simula falhas
+separadas no áudio Opus e no vídeo para verificar a troca
 automática no painel compilado. A API do painel é simulada no Playwright.
 O campo `first` mede em ms da oferta (incluindo a criação do peer) até
 o vídeo ter dados para o primeiro quadro. O campo `delay` estima a idade
@@ -79,10 +80,17 @@ inatividade. O contador indica sessões, que podem incluir várias abas da
 mesma pessoa.
 
 Há uma leitura do socket e uma codificação H.264 por câmera e qualidade.
-Nas câmeras habilitadas, o FFmpeg também produz Opus mesmo com apenas clientes
-HLS. O HLS conserva AAC e segmentos de dois segundos. O painel drena a
-cópia MPEG-TS e limita a fila para o go2rtc. A primeira oferta cria um
-gateway por qualidade, encerrado com a última sessão WebRTC. A API privada
+O HLS conserva AAC e segmentos de dois segundos. O primeiro espectador
+WebRTC inicia um segundo FFmpeg que copia H.264 e converte apenas o áudio
+para Opus. Essa conversão é compartilhada por qualidade e termina quando
+a última sessão WebRTC daquela saída é encerrada ou expira, mesmo com HLS ativo.
+
+O go2rtc 1.11.0 não oferece encerramento individual de consumidores pela
+rota HTTP usada aqui. Cada sessão WebRTC tem seu próprio processo go2rtc
+e fila limitada. Assim o servidor pode interromper a mídia mesmo se a aba
+continuar aberta. Isso aumenta o consumo de memória por espectador.
+O painel limita a dez sessões WebRTC simultâneas no total, contando ofertas
+pendentes. Acima disso o navegador tenta HLS. A API privada
 usa autenticação em loopback. O navegador troca SDP pelas rotas autenticadas
 do painel. ICE usa uma porta dinâmica TCP/UDP no endereço privado configurado
 para o painel ou 127.0.0.1 no notebook, sem STUN ou TURN externos.
@@ -107,7 +115,7 @@ qualidade abriu outro par de processos e a saída de todos liberou ambos.
 O HLS continuou gerando segmentos. A troca automática foi testada no notebook.
 
 Em go2rtc 1.11.0 use `app.modules` e desative explicitamente o listener
-RTSP no gateway compartilhado. Verifique os logs em ambiente isolado.
+RTSP em cada gateway. Verifique os logs em ambiente isolado.
 No Android testado, a tentativa de consultar a versão com `-version`
 iniciou os listeners padrão. Evite esse comando no aparelho.
 
@@ -138,3 +146,14 @@ o gravador fecha o canal do painel e tenta a mesma fonte sem distribuição.
 Depois de uma reconexão natural, a distribuição volta a ser tentada. O limite
 de tempo para fechamento de segmentos continua protegendo contra travamentos.
 Uma falha persistente de armazenamento exige intervenção.
+
+
+## Conferência do pacote Termux
+
+O instalador público compila os módulos de `src` com
+`node scripts/build-termux.mjs`. Tanto o painel quanto o gravador devem
+importar `shared-live.js`. O módulo `shared-rtc.js` deve estar no mesmo
+diretório. Em instalações antigas com `shared-panel.js`, confira os imports
+de `live.js` antes de atualizar. Copiar somente `shared-live.js` pode deixar
+o painel usando a implementação antiga. Faça a atualização em pasta
+separada e valide antes de trocar os serviços.
