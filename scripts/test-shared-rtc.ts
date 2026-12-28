@@ -18,7 +18,7 @@ const stamp=Array.from({length:10},(_,i)=>
 const epoch=Date.now();
 const source=spawn('ffmpeg',['-v','error','-re','-f','lavfi','-i',
   ['testsrc2=size=320x180:rate=10','drawbox=x=0:y=0:w=320:h=32:color=black:t=fill',...stamp].join(','),
-  '-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','75','-map','0:v','-map','1:a',
+  '-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','120','-map','0:v','-map','1:a',
   '-flags:v','+global_header','-c:v','libx265','-x265-params','pools=1:bframes=0:log-level=error',
   // Round source timestamps to milliseconds as in a Matroska replay.
   '-g','10','-preset','ultrafast','-tune','zerolatency','-af','asettb=1/1000','-c:a','aac',...teeOutput(60)],
@@ -77,7 +77,14 @@ async function join(quality:Quality){
   assert.equal(pool.file(id,'index.m3u8'),null);
   return {page,id};
 }
-async function checkFallback(playlist:string){
+function workers(playlist:string){
+  return execFileSync('ps',['--ppid',String(process.pid),'-o','pid=,comm=']).toString()
+    .trim().split('\n').map(line=>line.trim().split(/\s+/))
+    .filter(([pid,comm])=>comm==='ffmpeg' && Number(pid)!==source.pid &&
+      fs.readlinkSync('/proc/'+pid+'/cwd')===path.dirname(playlist))
+    .map(([pid])=>({pid:Number(pid),audio:fs.readFileSync('/proc/'+pid+'/cmdline','utf8').includes('libopus')}));
+}
+async function checkFallback(playlist:string,killAudio:boolean){
   const page=await browser.newPage();
   // Exercise the built player with local API fixtures, without starting the panel.
   await page.route('**/*',async route=>{
@@ -106,12 +113,11 @@ async function checkFallback(playlist:string){
   const status=page.getByRole('status');
   await status.filter({hasText:'Ao vivo · WebRTC'}).waitFor({timeout:15000});
   // Only the test's child FFmpeg inside this temporary rendition directory.
-  const pids=execFileSync('ps',['--ppid',String(process.pid),'-o','pid=,comm=']).toString()
-    .trim().split('\n').map(line=>line.trim().split(/\s+/))
-    .filter(([pid,comm])=>comm==='ffmpeg' && Number(pid)!==source.pid &&
-      fs.readlinkSync('/proc/'+pid+'/cwd')===path.dirname(playlist));
-  assert.equal(pids.length,1);
-  process.kill(Number(pids[0][0]),'SIGKILL');
+  const pids=workers(playlist);
+  assert.equal(pids.length,2);
+  const worker=pids.find(proc=>proc.audio===killAudio);
+  assert.ok(worker);
+  process.kill(worker.pid,'SIGKILL');
   await status.filter({hasText:'Ao vivo · HLS'}).waitFor({timeout:30000});
   await page.waitForFunction(()=>document.querySelector('video')!.currentTime>0);
   console.log('WebRTC → HLS OK');
@@ -142,15 +148,26 @@ try{
   const codecs=probe(pool.file(hls.id,seg)!);
   assert.match(codecs,/h264/);assert.match(codecs,/aac/);
   const lost=peers.pop()!;
+  // Server-side revocation must work even if the browser keeps its peer open.
+  assert.ok(pool.stop(lost.id));
+  assert.equal(pool.keep(lost.id),false);
+  const frames=(page:typeof lost.page)=>page.evaluate(()=>document.querySelector('video')!.getVideoPlaybackQuality().totalVideoFrames);
+  await wait(700);
+  const frozen=await frames(lost.page), playing=await frames(peers[0].page);
+  await wait(1300);
+  assert.equal(await frames(lost.page),frozen);
+  assert.ok(await frames(peers[0].page)>playing);
   await lost.page.close();
-  pool.stop(lost.id);
   const high=await join('main');
   assert.deepEqual(pool.stats('test'),{viewers:6,encoders:2});
   for(const peer of [...peers,high]){
     assert.ok(pool.keep(peer.id));
     await peer.page.close();pool.stop(peer.id);
   }
-  await checkFallback(playlist);
+  await wait(400);
+  assert.deepEqual(workers(playlist).map(proc=>proc.audio),[false]);
+  await checkFallback(playlist,true);
+  await checkFallback(playlist,false);
   pool.stop(hls.id);
   await wait(800);
   assert.deepEqual(pool.stats('test'),{viewers:0,encoders:0});

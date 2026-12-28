@@ -20,7 +20,7 @@ function port(host:string){
   });
 }
 
-// One private gateway per active rendition. Only ICE listens on the panel IP.
+// go2rtc 1.11 cannot revoke individual WHEP consumers. Isolate ICE per viewer.
 export class Gateway {
   private child?:ChildProcess;
   private feed?:ClientRequest;

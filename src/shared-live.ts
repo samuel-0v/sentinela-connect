@@ -64,10 +64,37 @@ export function publishFeed(dir:string, camera:string, stream:Readable) {
   return stop;
 }
 
+// WebRTC alone needs Opus. Copy the existing H.264 stream without decoding it.
+function startOpus(out:Output) {
+  const proc=spawn('ffmpeg',[
+    '-nostdin','-v','error','-threads','1','-analyzeduration','500000','-probesize','500000',
+    '-f','mpegts','-i','pipe:0','-map','0:v:0','-map','0:a:0?',
+    '-c:v','copy','-c:a','libopus','-ar','48000','-ac','1','-b:a','32k',
+    '-af','aresample=48000,asetpts=STARTPTS+N/SR/TB',
+    '-f','mpegts','-pes_payload_size','0','-flush_packets','1','pipe:1'
+  ],{cwd:out.dir,stdio:['pipe','pipe','ignore']});
+  const failed=()=>{
+    if(out.opus===proc) closeRtc(out);
+  };
+  proc.once('error',failed).once('close',failed);
+  proc.stdin.on('error',failed);
+  proc.stdout.on('error',failed).on('data',chunk=>{
+    if(out.opus===proc) for(const gateway of out.rtc.values()) gateway.write(chunk);
+  });
+  return proc;
+}
+
+function closeRtc(out:Output){
+  const proc=out.opus;
+  out.opus=undefined;
+  proc?.kill('SIGKILL');
+  for(const gateway of out.rtc.values()) gateway.close();
+}
+
 type Output = {
   camera:string; quality:Quality; dir:string; viewers:Set<string>;
   child?:ChildProcess; idle?:NodeJS.Timeout; retry?:NodeJS.Timeout;
-  gateway?:Gateway; rtc:Set<string>; hlsOnly?:boolean;
+  opus?:ChildProcess; rtc:Map<string,Gateway>; hlsOnly?:boolean;
   failures:number; closed:boolean;
 };
 export class SharedHls {
@@ -86,7 +113,7 @@ export class SharedHls {
     if (!out) {
       const dir = path.join(this.dir,'hls-'+token());
       fs.mkdirSync(dir,{recursive:true,mode:0o700});
-      out = {camera,quality,dir,rtc:new Set(),viewers:new Set(),failures:0,closed:false};
+      out = {camera,quality,dir,rtc:new Map(),viewers:new Set(),failures:0,closed:false};
       this.outputs.set(key,out);
       this.encode(out);
     }
@@ -109,16 +136,19 @@ export class SharedHls {
       '-c:v','libx264','-threads','2','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',
       '-g',rtc?'10':'20','-keyint_min',rtc?'10':'20','-sc_threshold','0',
       ...(rtc ? [
-        '-tune','zerolatency','-profile:v','baseline','-map','0:a:0?','-c:a:1','libopus',
-        '-ar:a:1','48000','-ac:a:1','1','-b:a:1','32k',
-        '-filter:a:1','aresample=48000,asetpts=STARTPTS+N/SR/TB','-f','tee',
-        "[select='0,1':f=hls:"+hls+"]index.m3u8|[select='0,2':f=mpegts:onfail=ignore:pes_payload_size=0:flush_packets=1]pipe:1"
+        '-tune','zerolatency','-profile:v','baseline','-f','tee',
+        "[f=hls:"+hls+"]index.m3u8|[f=mpegts:onfail=ignore:pes_payload_size=0:flush_packets=1]pipe:1"
       ] : ['-f','hls','-hls_time','2','-hls_list_size','6','-hls_start_number_source','epoch',
         '-hls_flags','delete_segments+append_list+omit_endlist+independent_segments+temp_file',
         '-hls_segment_filename','seg%d.ts','index.m3u8'])
     ],{cwd:out.dir,stdio:['pipe','pipe','ignore']});
     // Always drain stdout, even during gateway startup or failure.
-    child.stdout.on('data',chunk=>out.gateway?.write(chunk));
+    child.stdout.on('data',chunk=>{
+      const input=out.opus?.stdin;
+      if(!input || input.destroyed)return;
+      if(input.writableLength>256*1024)closeRtc(out);
+      else input.write(chunk);
+    });
     out.child = child;
     const terminate = () => {
       socket.destroy();
@@ -140,7 +170,7 @@ export class SharedHls {
       clearInterval(watchdog);
       socket.destroy();
       out.child=undefined;
-      out.gateway?.close();
+      closeRtc(out);
       if(rtc && !fs.existsSync(path.join(out.dir,'index.m3u8')))out.hlsOnly=true;
       if(out.closed) { this.clean(out); return; }
       out.failures=Date.now()-started>30000?0:out.failures+1;
@@ -151,18 +181,20 @@ export class SharedHls {
   async offer(camera:string,quality:Quality,offer:string,signal:AbortSignal){
     signal.throwIfAborted();
     if(!this.iceHost || !this.rtcEnabled(camera) || !offer.startsWith('v=0') || offer.length>16384)throw Error('Oferta inválida');
+    // Bound gateway memory across cameras and qualities, including pending offers.
+    let peers=0;
+    for(const output of this.outputs.values())peers+=output.rtc.size;
+    if(peers>=10)throw Error('Limite WebRTC atingido');
     const {id}=this.start(camera,quality);
     const out=this.viewers.get(id)!.output;
     const cancel=()=>this.stop(id);
     signal.addEventListener('abort',cancel,{once:true});
     try{
-      if(out.hlsOnly || !out.child || out.rtc.size>=12)throw Error('WebRTC indisponível');
-      out.rtc.add(id);
-      out.gateway??=new Gateway(out.dir,this.iceHost,()=>{
-        out.gateway=undefined;
-        for(const peer of out.rtc)this.stop(peer);
-      });
-      const sdp=await out.gateway.answer(offer,signal);
+      if(out.hlsOnly || !out.child)throw Error('WebRTC indisponível');
+      const gateway=new Gateway(out.dir,this.iceHost,cancel);
+      out.rtc.set(id,gateway);
+      out.opus??=startOpus(out);
+      const sdp=await gateway.answer(offer,signal);
       if(!this.keep(id))throw Error('Sessão encerrada');
       return {id,sdp};
     }catch(error){cancel();throw error}
@@ -187,8 +219,13 @@ export class SharedHls {
     this.viewers.delete(id);
     const out=viewer.output;
     out.viewers.delete(id);
-    if(out.rtc.delete(id) && !out.rtc.size)out.gateway?.close();
-    if(!out.viewers.size) out.idle=setTimeout(()=>this.dispose(out),this.grace);
+    const gateway=out.rtc.get(id);
+    if(gateway){
+      out.rtc.delete(id);
+      gateway.close();
+      if(!out.rtc.size)closeRtc(out);
+    }
+    if(!out.closed && !out.viewers.size) out.idle=setTimeout(()=>this.dispose(out),this.grace);
     return true;
   }
   expire(now=Date.now()) {
@@ -203,7 +240,7 @@ export class SharedHls {
   }
   private dispose(out:Output) {
     out.closed=true;
-    out.gateway?.close();
+    closeRtc(out);
     clearTimeout(out.idle);
     clearTimeout(out.retry);
     this.outputs.delete(out.camera+'/'+out.quality);
