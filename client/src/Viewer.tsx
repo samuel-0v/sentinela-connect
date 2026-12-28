@@ -288,8 +288,10 @@ export function Live(view:ViewProps) {
     setActive(false); setMessage('Transmissão desligada.');
   }, []);
   useEffect(() => () => { connection.current?.abort(); hls.current?.destroy(); if (session.current) void fetch(`/api/live/${session.current}`, { method: 'DELETE', keepalive: true }); }, []);
-  async function start() {
-    setStarting(true); setMessage('Conectando à câmera…');
+  async function start(hlsOnly=false) {
+    const control=new AbortController();
+    connection.current=control;
+    setStarting(true); setMessage(hlsOnly?'WebRTC interrompido. Conectando por HLS…':'Conectando à câmera…');
     try {
       const video = player.current!;
       const playLive = async (protocol:string) => {
@@ -307,12 +309,13 @@ export function Live(view:ViewProps) {
           } catch { setMessage('Toque em reproduzir para iniciar.'); }
         }
       };
-      const control=new AbortController();
-      connection.current=control;
-      if(typeof RTCPeerConnection!=='undefined'){
+      if(!hlsOnly && (!view.device.sharedLive || view.device.sharedLive.rtc) && typeof RTCPeerConnection!=='undefined'){
         try{
           await connectRtc(video,camera,quality,control.signal,()=>{
-            stop();setMessage('Conexão WebRTC interrompida. Inicie novamente.');
+            if(control.signal.aborted)return;
+            stop();
+            if(view.device.sharedLive)void start(true);
+            else setMessage('Conexão WebRTC interrompida. Inicie novamente.');
           });
           await playLive('WebRTC');return;
         }catch{
@@ -323,26 +326,28 @@ export function Live(view:ViewProps) {
       const result = await api<{ id: string; playlist: string }>('/api/live/start', { method: 'POST', body: JSON.stringify({ quality,camera }) });
       if (control.signal.aborted || !player.current) {void fetch('/api/live/'+result.id,{method:'DELETE'});return;}
       session.current = result.id;
+      // Shared HLS can arrive in bursts from a remote keyframe group.
+      const shared = Boolean(view.device.sharedLive);
       let available = false;
       for (let attempt = 0; attempt < 100; attempt++) {
         if(session.current!==result.id)return;
         const response = await fetch(result.playlist, { credentials: 'same-origin' });
-        if (response.ok && (await response.text()).includes('#EXTINF')) { available = true; break; }
+        if (response.ok && ((await response.text()).match(/#EXTINF/g)?.length ?? 0) >= (shared ? 4 : 1)) { available = true; break; }
         await new Promise(resolve => setTimeout(resolve, 500));
       }
       if (!available) throw new Error('A câmera não iniciou o vídeo ao vivo');
       const { default: Hls } = await import('hls.js');
       if (control.signal.aborted) return;
       if (Hls.isSupported()) {
-        const instance = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+        const instance = new Hls({ lowLatencyMode: !shared, liveSyncDurationCount: shared ? 4 : 2 });
         hls.current = instance; instance.loadSource(result.playlist); instance.attachMedia(video);
         instance.on(Hls.Events.MANIFEST_PARSED, () => { void playLive('HLS'); });
         instance.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) setMessage('Falha no vídeo ao vivo. Pare e tente novamente.'); });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = result.playlist; await playLive('HLS');
       } else throw new Error('Este navegador não suporta HLS');
-    } catch (error) { stop(); setMessage(error instanceof Error ? error.message : 'Falha ao iniciar'); }
-    finally { setStarting(false); }
+    } catch (error) { if(!control.signal.aborted){stop(); setMessage(error instanceof Error ? error.message : 'Falha ao iniciar');} }
+    finally { if(!connection.current || connection.current===control)setStarting(false); }
   }
   async function move(direction: string) {
     try { await api('/api/ptz', { method: 'POST', body: JSON.stringify({ direction }) }); setMessage(`Câmera movida: ${direction}`); }
@@ -369,6 +374,7 @@ export function Live(view:ViewProps) {
       </div>}
     </div>
     <p className="view-message" role="status">{message}</p>
+    {view.device.sharedLive && <p className="view-message">Transmissão compartilhada · {view.device.sharedLive.viewers} espectadores · {view.device.sharedLive.encoders} conversões</p>}
     {active&&view.device.recording&&<p className="view-message">Encerrar a visualização mantém a gravação ativa.</p>}
   </Viewer>;
 }

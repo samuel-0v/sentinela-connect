@@ -1,12 +1,13 @@
+import {sharedEnabled, publishFeed, teeOutput, watchRecorderErrors} from './shared-live.js';
 import { camera, primary, Selection, settings } from './sources.js';
 import { rtspFromProfile } from './rtsp.js';
-import { firstAudioPacket, resetAudio, cameraAudio, copyAudio, encodeAudio, hasAudio, rtspInput } from './audio.js';
+import { firstAudioPacket, resetAudio, cameraAudio, rtspAudio, copyAudio, encodeAudio, hasAudio, rtspInput } from './audio.js';
 import { createInterface } from 'node:readline';
-import { frameClock, timing } from './timing.js';
+import { frameClock, monotonicVideo, timing } from './timing.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { cacheDir, bundleDir, bundleSeconds, cameraHost, cameraDir, paths, root, minuteDir, minuteSeconds, parseStamp, setupDirs, stamp, localRetentionMs } from './config.js';
+import { liveDir, cacheDir, bundleDir, bundleSeconds, cameraHost, cameraDir, paths, root, minuteDir, minuteSeconds, parseStamp, setupDirs, stamp, localRetentionMs } from './config.js';
 import { deleteExpired, type Clip, uploadBundle } from './drive.js';
 
 export type LocalMinute = { id: string; start: string; end: string; size: number; path: string };
@@ -215,34 +216,37 @@ function rtspUrl(): string {
 
 let capture: ChildProcess | undefined;
 let stopping = false;
+// On failure retry the same source once without the optional distribution
+// branch. Keep the recorder-only path until the next natural reconnect.
+let recordingOnly = false;
 let endSource: (() => void) | undefined;
 
 export function startCapture(selection: Selection): Promise<boolean> {
+  const distribute = sharedEnabled && !recordingOnly;
+  recordingOnly = false;
   const remote = selection.source === 'yoosee';
   const cfg = settings();
   const input = remote ? ['-i', 'pipe:0'] : [...rtspInput, '-i', rtspUrl()];
   const output = path.join(minuteDir, '%Y%m%dT%H%M%SZ.mkv');
   const args = ['-hide_banner', '-loglevel', 'error', ...input,
-    '-map', '0:v:0', '-c:v', 'copy', ...cameraAudio,
-    // AAC always has 1024 samples per packet. Only video must keep wall-clock PTS
-    // so a missing video frame never moves all later audio out of sync.
-    ...(remote ? [] : ['-bsf:a', 'setts=pts=N*1024:dts=N*1024']),
-    '-segment_list', 'pipe:1', '-segment_list_type', 'flat',
+    '-map', '0:v:0', '-c:v', 'copy',
+    ...(remote ? cameraAudio : sharedEnabled
+      ? [...rtspAudio, '-bsf:v', monotonicVideo]
+      : [...cameraAudio, '-bsf:a', 'setts=pts=N*1024:dts=N*1024']),
+    ...(distribute ? teeOutput(minuteSeconds) : ['-segment_list', 'pipe:1', '-segment_list_type', 'flat',
     '-f', 'segment', '-segment_time', String(minuteSeconds), '-segment_atclocktime', '1', '-reset_timestamps', '1',
-    '-strftime', '1', '-segment_format', 'matroska', '-n', output];
+    '-strftime', '1', '-segment_format', 'matroska', '-n', output])];
   return new Promise((resolve, reject) => {
     const env = { ...process.env, TZ: 'UTC' };
-    const child = spawn('ffmpeg', args, { stdio: ['pipe','pipe','pipe'], env });
+    const child = spawn('ffmpeg', args, { stdio: ['pipe','pipe','pipe','pipe'], env,
+      cwd: distribute ? minuteDir : root });
+    if (!child.stdin || !child.stdout || !child.stderr) throw Error('FFmpeg sem canais de controle');
+    const tap = child.stdio[3];
+    const closeFeed = distribute && tap && 'readable' in tap ? publishFeed(liveDir,camera,tap) : undefined;
     capture = child;
     const feed = remote ? spawn('python3', ['-B', path.join(root, 'src/yoosee.py'), '--stream'],
       { stdio: ['ignore','pipe','pipe'], env: { ...env, YOOSEE_DEVICE_ID: cfg.deviceId } }) : undefined;
     child.stdin.on('error', () => {});
-    child.stderr.on('data', chunk => {
-      if (String(chunk).includes('unknown timestamp')) console.error(camera, 'Pacote sem timestamp');
-      if(process.env.SENTINELA_TERMUX==='1')for(const line of String(chunk).split('\n')){
-        if(line && !line.includes('://') && !line.includes('@'))console.error(camera,'FFmpeg',line.slice(0,180));
-      }
-    });
     // Forward only the fixed marker. Cloud library and camera diagnostics may contain secrets.
     if (feed?.stderr) {
       createInterface({ input: feed.stderr }).on('line', line => {
@@ -253,16 +257,31 @@ export function startCapture(selection: Selection): Promise<boolean> {
     feed?.stdout.pipe(child.stdin);
     let restored = false;
     let probe: ChildProcess | undefined;
-    let deadline = Date.now() + (remote ? 160000 : 90000);
+    let deadline = Date.now() + Math.max(remote ? 160000 : 90000, (minuteSeconds + 30)*1000);
+    let ending = false;
     const finish = () => {
+      if (ending) return;
+      ending = true;
+      closeFeed?.();
       if (feed) feed.kill('SIGTERM');
-      else if (child.stdin.writable) child.stdin.end('q');
+      else if (child.stdin?.writable) child.stdin.end('q');
       else child.kill('SIGTERM');
       setTimeout(() => { if (capture === child) child.kill('SIGKILL'); }, 6000).unref();
     };
+    const failRecording = () => {
+      if (ending || stopping || !distribute) return;
+      recordingOnly = true;
+      console.error(camera, 'Falha na saída de gravação. Reiniciando sem HLS.');
+      finish();
+    };
+    watchRecorderErrors(child.stderr,failRecording,line=>{
+      if (line.includes('unknown timestamp')) console.error(camera, 'Pacote sem timestamp');
+      if (process.env.SENTINELA_TERMUX==='1' && line && !line.includes('://') && !line.includes('@'))
+        console.error(camera,'FFmpeg',line.slice(0,180));
+    });
     endSource = finish;
     const watchdog = setInterval(() => {
-      if (Date.now() > deadline) finish();
+      if (Date.now() > deadline) { if (distribute) failRecording(); else finish(); }
     }, 5000);
     const checkLocal = () => {
       if (probe || restored || stopping || !remote || selection.mode !== 'auto') return;
@@ -281,7 +300,12 @@ export function startCapture(selection: Selection): Promise<boolean> {
     createInterface({ input: child.stdout }).on('line', name => {
       const id = path.basename(name, '.mkv');
       if (!/^\d{8}T\d{6}Z$/.test(id)) return;
-      deadline = Date.now() + 90000;
+      if (distribute) {
+        try {
+          if (!fs.statSync(path.join(minuteDir, id + '.mkv')).size) return failRecording();
+        } catch { return failRecording(); }
+      }
+      deadline = Date.now() + Math.max(90000, (minuteSeconds + 30)*1000);
       selection.healthy();
       console.log(camera, selection.source, 'Segmento fechado:', id);
       void ensurePlayable({ id, path: path.join(minuteDir, id + '.mkv') });
@@ -335,7 +359,7 @@ export async function runRecorder() {
       try { restored = await startCapture(selection); }
       catch (error) { console.error(error instanceof Error ? error.message : error); }
       if (!stopping) {
-        const wait = selection.retry(restored);
+        const wait = recordingOnly ? 2000 : selection.retry(restored);
         console.log(camera, 'Próxima origem:', selection.source, 'em', wait, 'ms');
         await new Promise<void>(resolve => {
           const timer = setInterval(() => {
