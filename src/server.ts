@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
-import fastifyStatic from '@fastify/static';
+import send from '@fastify/send';
 import { initDemo,changePassword,firstRun, createAdmin, checkLogin, loginUsername, sessionCookie, validSession } from './auth.js';
 import { trial,cookieName,demo,panelDemo,cameraHost, dataDir, localDay, root, setupDirs } from './config.js';
 import { alertsRoutes } from './alerts.js';
@@ -29,7 +29,18 @@ const attempts = new Map<string, { count: number; reset: number }>();
 setupDirs();
 initDemo();
 await server.register(cookie);
-await server.register(fastifyStatic, { root: path.join(root, 'dist', 'assets'), prefix: '/assets/', decorateReply: false });
+// The panel only serves built assets. Keep MIME, range and conditional HTTP
+// handling in Fastify's sender without a directory listing or glob expansion.
+const assetRoot = path.join(root, 'dist', 'assets');
+server.get<{Params:{'*':string}}>('/assets/*', async (request,reply) => {
+  const name = request.params['*'];
+  if (!name.split('/').every(part => /^[a-zA-Z0-9_@-][a-zA-Z0-9_@.-]*$/.test(part))) {
+    return reply.callNotFound();
+  }
+  const result = await send(request.raw, name, {root:assetRoot, dotfiles:'deny', index:false});
+  if (result.type === 'directory') return reply.callNotFound();
+  return reply.code(result.statusCode).headers(result.headers).send(result.stream);
+});
 
 server.addHook('onRequest', async (request, reply) => {
   const lan = request.protocol === 'https';
@@ -69,6 +80,12 @@ function targetFor(id:string,state:Awaited<ReturnType<typeof overview>>){
 }
 if(!demo && !trial)playerRoutes(server,dataDir,async id=>profiles().includes(id)?targetFor(id,await overview(id)):null);
 if(!demo)setupRoutes(server,port);
+else {
+  // Register only the simulator's endpoints so its authenticated preHandler runs.
+  server.get('/api/setup',demoApi);
+  server.get('/api/setup/drive',demoApi);
+  for(const step of ['discover','save','cancel'])server.post('/api/setup/'+step,demoApi);
+}
 if (!demo && !trial) alertsRoutes(server, dataDir, path.join(root, 'dist', 'index.html'));
 server.get('/api/health', async () => ({ ok: true,demo,panelDemo,trial,firstRun:firstRun() }));
 server.post<{ Body: { username?: string; password?: string; create?: boolean } }>('/api/login', async (request, reply) => {
@@ -220,6 +237,9 @@ server.get<{ Params: { id: string; name: string } }>('/api/live/:id/:name', asyn
   return reply.send(fs.createReadStream(file));
 });
 
+server.get('/connect-sw.js', async (_request, reply) =>
+  reply.header('Cache-Control','no-cache').type('application/javascript')
+    .send(fs.createReadStream(path.join(root,'dist','connect-sw.js'))));
 server.get('/', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
 if(panelDemo){
   server.get('/notifications',async (_request,reply)=>reply.type('text/html').send(fs.createReadStream(path.join(root,'dist','index.html'))));

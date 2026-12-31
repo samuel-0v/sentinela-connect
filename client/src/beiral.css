@@ -1,0 +1,175 @@
+/* Beiral Luz · Connect */
+html{font-family:var(--bl-tipo-texto);font-synthesis:none}
+body{font-weight:500;background:var(--sky) fixed}
+.app-shell,.login-page{background:transparent}
+.topbar{background:var(--header);height:78px}
+.logo{gap:10px}
+.logo img{width:clamp(150px,15vw,198px);height:auto}
+.logo-dark,[data-theme=dark] .logo-light{display:none}
+[data-theme=dark] .logo-dark{display:block}
+.logo .local-label{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent);border-radius:999px;padding:4px 8px;font:500 12px/1.2 var(--bl-tipo-texto);letter-spacing:0}
+.app-shell .connect-nav{gap:clamp(2px,1vw,16px);align-items:center}
+.connect-nav a{border:1px solid transparent;border-radius:999px;padding:0 clamp(9px,1vw,16px);color:var(--ink);font-size:14px;font-weight:500}
+.connect-nav a.active,.connect-nav a:hover{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--ink);border-color:var(--line)}
+.tools .icon-action{border-radius:50%;color:var(--ink)}
+.app-shell .demo-bar{background:var(--header);color:var(--soft);border-color:var(--line);font-size:12px;text-align:center}
+.content h1,.section-heading h1,.overview h1,.viewer h1,.login-card .login-copy h1,.overview h2,.setup-pane h2,.content h2,.battery-chart h3{font:500 clamp(32px,3.7vw,48px)/1.14 var(--bl-tipo-texto);letter-spacing:-.055em}
+.overview h2,.setup-pane h2,.content h2,.battery-chart h3{font-size:22px;letter-spacing:-.035em}
+.login-card,.camera-tile,.home-health,.setup-pane:not(dialog),.management .surface,.preferences .settings-list,.alerts-card,.management .camera-row:not(.chosen){
+  border:1px solid var(--line);background:var(--glass);border-radius:var(--bl-raio-painel);box-shadow:var(--shadow)
+}
+.login-card{width:min(100%,440px);margin-top:clamp(12px,6vh,72px)}
+.login-card .login-copy h1{font-size:32px;margin:18px 0 10px}
+.login-card input,.setup-pane input,.setup-pane select{border-radius:12px}
+.content .primary,.login-card .primary,.setup-pane button.primary,.tile-links .watch-now,.tile-links .watch-now:hover{
+  color:var(--onAction);background:var(--action);border-radius:999px;border:0
+}
+.login-card .primary:hover:enabled,.content .primary:hover:enabled,.setup-pane button.primary:hover:enabled,.tile-links .watch-now:hover{background:var(--accent);color:var(--onAction)}
+:where(button,input,select){accent-color:var(--bar)}
+.overview{padding-top:clamp(24px,3vw,42px)}
+.overview h1{font-size:clamp(34px,4vw,58px)}
+.home-heading>div{flex:1;display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
+.home-heading p{display:flex;align-items:center;gap:7px;color:var(--ink);font-size:14px}
+.home-heading p:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.home-heading .all-recording:before{background:var(--ok)}
+.home-heading button,.tile-links button,.live-page .live-modes button,.battery-chart button{border-radius:999px;font-weight:500}
+.manage-home,.tile-links button:not(.watch-now){background:transparent}
+.tile-links button:not(.watch-now){border-color:transparent}
+.tile-links button:not(.watch-now):hover{background:var(--tint)}
+.camera-grid{gap:24px}
+.camera-tile{border-radius:24px}
+.recent-shot{aspect-ratio:16/9;border-radius:23px 23px 0 0}
+.shot-state,.recent-shot time{border-radius:999px;background:#101a26cd;font-weight:500}
+.shot-state.recording i{background:var(--bl-cor-ativo)}
+.shot-state i{background:var(--bl-cor-espera)}
+.recent-shot time,.health-item strong,.chart-times,.feed-meta,.incident time,.view-marks,.view-time{font-family:var(--bl-tipo-numero)}
+.tile-details{padding:18px 20px;flex-wrap:wrap}
+.tile-details>div:first-child{flex:1 1 184px;overflow-wrap:anywhere}
+.tile-links{margin-left:auto;gap:4px}
+.home-health{margin-top:24px;padding:clamp(18px,2.1vw,30px)}
+.home-health h2{font-size:clamp(23px,2vw,30px)}
+.home-health dl{border:0;padding:8px 0 0}
+.health-item{border:0}
+.health-item strong{font-size:clamp(18px,1.6vw,24px);font-weight:500}
+.health-item meter{margin:8px 0}
+.battery-item.low meter::-webkit-meter-optimum-value{background:var(--warn)}
+.battery-history{border-top:1px solid var(--line);margin-top:16px}
+.battery-history summary{line-height:24px;padding:12px 0;cursor:pointer;color:var(--soft)}
+.battery-history summary:hover{color:var(--accent)}
+.battery-chart{padding:10px 0}
+.live-modes,.battery-chart [role=group]{background:var(--glass);border:1px solid var(--line);border-radius:999px}
+.live-page .live-modes button[aria-pressed=true],.battery-chart [aria-pressed=true]{color:var(--ink);background:var(--tint)}
+.live-page .live-modes button,.battery-chart button{min-height:44px}
+.live-wall:not(.live-expanded) :is(.live-idle,.live-tile){border-radius:20px}
+.live-page .live-toolbar:not(:fullscreen){border-color:var(--line)}
+.preferences h2,.management h2,.content .alerts-card h2,.battery-chart h3{font-size:19px}
+.preferences .settings-row{border-radius:0}
+.setup-pane button,.management .camera-row,.management .outline-action,.device-actions button:not(.primary),.alert-tool{border-radius:16px}
+.setup-pane.password-dialog{background:var(--raised)}
+@media(min-width:821px) and (max-width:1100px){
+ .app-shell .bar-inner{gap:6px}
+ .app-shell .connect-nav{gap:2px}
+ .app-shell .connect-nav a{padding-inline:7px;font-size:13px}
+ .app-shell .tools{gap:0}
+}
+@media(max-width:970px){
+ .tile-details>div:first-child{flex:auto;display:block}
+ .tile-sync{margin-top:5px}
+ .app-shell .logo img{width:140px}
+}
+@media(max-width:820px){
+ .topbar{padding-inline:4%;height:auto}
+ .bar-inner{flex-wrap:wrap;gap:0;min-height:62px}
+ .logo{min-height:62px}
+ .app-shell .logo img,.logo img{width:clamp(132px,40vw,180px)}
+ .bar-inner>.connect-nav{position:static;gap:0;padding:0 0 12px}
+ .connect-nav a,.app-shell .connect-nav a{padding:6px 0;min-height:56px;gap:4px;font-size:clamp(10px,3vw,13px);border-radius:22px}
+ .connect-nav svg{width:20px;height:20px}
+ .logo .local-label{font-size:11px;padding:3px 6px}
+ .home-heading .manage-home{width:44px;padding:0}
+ .manage-home span{display:none}
+ .home-heading>div{display:block}
+ .home-heading p{font-size:13px}
+ .camera-grid{gap:18px}
+ .overview{padding-top:20px}
+ .overview h1,.content h1,.viewer h1{font-size:32px}
+ .home-heading{margin-bottom:16px}
+ .tile-details{gap:10px;padding:16px}
+ .tile-links button{padding-inline:10px}
+ .home-health{margin-top:18px;padding:17px}
+ .home-health dl,.home-health dl:has(.battery-item){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
+ .home-health .health-item,.home-health dl:has(.battery-item) .health-item{display:block;padding:0;border:none}
+ .health-item dd,.battery-item dd{text-align:left;margin-top:6px;font-size:13px}
+ .health-item dt{font-size:13px}
+ .health-item dt svg{display:none}
+ .health-item strong{display:block}
+ .login-layout.content{padding:18px 16px}
+ .login-card{margin-top:12px}
+}
+@media(max-width:360px){
+ .home-health dl,.home-health dl:has(.battery-item){grid-template-columns:1fr}
+ .topbar .logo{gap:5px}
+ .topbar .logo img{width:126px}
+ .tile-links button{font-size:13px;padding-inline:8px}
+}
+@media(max-height:500px) and (orientation:landscape) and (max-width:820px){
+ .app-shell .bar-inner:has(.connect-nav){min-height:56px;flex-wrap:nowrap}
+ .app-shell .bar-inner>.connect-nav{order:0;padding:0;width:auto;flex:1}
+ .app-shell .connect-nav a{font-size:11px;min-height:44px;padding-inline:2px}
+ .app-shell .bar-inner:has(.connect-nav) .logo{min-height:48px}
+ .app-shell .bar-inner:has(.connect-nav) .logo img{width:116px}
+ .app-shell .bar-inner:has(.connect-nav) .local-label{display:none}
+}
+
+@media(max-height:500px) and (max-width:630px) and (orientation:landscape){
+ .app-shell .bar-inner:has(.connect-nav) .logo img{display:none}
+ .app-shell .bar-inner:has(.connect-nav) .logo{width:40px;background:url('/assets/beiral/local.svg') center/32px no-repeat}
+ .app-shell .bar-inner>.connect-nav{width:0;min-width:0}
+ .app-shell .connect-nav a{font-size:10px}
+ .app-shell .connect-nav svg{width:16px;height:16px}
+}
+
+/* Installation is optional. Browser tabs retain their usual layout. */
+.connect-install{display:flex;justify-content:center;align-items:center;gap:9px;min-height:46px;border:1px solid var(--line);border-radius:999px;color:var(--accent);background:transparent;font-size:15px;width:100%;margin-top:16px}
+.connect-install:hover{background:var(--tint)}
+.install-help{width:min(92vw,420px);max-height:90dvh;overflow:auto;padding:24px;border:1px solid var(--line);border-radius:24px;color:var(--ink);background:var(--raised);text-align:left}
+.install-help::backdrop{background:#090c10b8}
+.install-help .icon-action{float:right}
+.install-help h2{margin:16px 0}
+.install-help p{font-size:15px;color:var(--soft);line-height:1.55}
+.install-help p:last-child{margin:18px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
+@media(display-mode:standalone){
+ .topbar{padding-top:env(safe-area-inset-top);box-sizing:content-box}
+ #connect-opening{display:flex!important;position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;flex-direction:column;gap:16px;color:#c1dfff;background:#0f1e2d;pointer-events:none;animation:connect-open .18s .52s forwards}
+ #connect-opening img{max-width:76vw}
+ #connect-opening span{font:500 15px var(--bl-tipo-texto)}
+ @keyframes connect-open{to{visibility:hidden;opacity:0}}
+}
+@media(display-mode:standalone) and (prefers-reduced-motion:reduce){
+ #connect-opening{animation:none;display:none!important}
+}
+
+.connect-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  margin: 12px auto;
+  max-width: 1120px;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.install-help dl { margin: 0 0 16px; font-size: 14px; }
+.install-help dl div { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line); }
+.install-help dt { color:var(--soft); }
+.install-help dd { margin:0; font-weight:600; }
+
+.address-help { border-top:1px solid var(--line); margin-top:16px; font-size:15px; line-height:1.5; text-align:left; }
+.address-help summary { cursor:pointer; padding:14px 0 8px; color:var(--accent); }
+.address-help ol { padding-left:22px; color:var(--soft); margin:4px 0; }
+.address-help li + li { margin-top:10px; }

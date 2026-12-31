@@ -1,5 +1,6 @@
+import {CameraPicker} from './CameraPicker';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Cctv, ChevronDown, ChevronRight, CircleCheck, CirclePlay, Cloud, CloudCheck, CloudUpload, HardDrive, Play, Radio, SkipBack, SkipForward, Square } from 'lucide-react';
+import { Cctv, ChevronRight, CircleCheck, CirclePlay, Cloud, CloudCheck, CloudUpload, HardDrive, Play, Radio, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { Device } from './Cameras';
 import { api } from './api';
 
@@ -28,11 +29,7 @@ function Viewer({view, live = false, filters, children}: {
   const pending = device.pending || device.unsent;
   return <main className="viewer">
     <div className="viewer-title">
-      <h1>{device.name}<ChevronDown size={20}/>
-        <select value={device.id} aria-label="Câmera selecionada" onChange={e=>choose(e.target.value)}>
-          {devices.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
-      </h1>
+      <CameraPicker device={device} devices={devices} choose={choose}/>
       {filters}
     </div>
     <div className="viewer-layout">

@@ -108,7 +108,7 @@ export default function Setup({finish,paused,demo,trial=false}:{trial?:boolean;d
       setRows(rows.map(r=>({...r,password:''})));setDone(true);
     });
   }
-  if(done)return <main className="content compact setup"><section className="setup-pane"><ShieldCheck size={36}/><h1>Configuração salva</h1><p>{trial?'As contas e os perfis foram salvos somente no ambiente de teste. Nenhum gravador foi iniciado.':'As gravações continuam pausadas. Escolha uma câmera no painel para iniciar a captura e o envio.'}</p><button className="primary" onClick={finish}>{trial?'Encerrar teste':'Abrir câmeras'}</button></section></main>;
+  if(done)return <main className="content compact setup"><section className="setup-pane"><ShieldCheck size={36}/><h1>{demo?'Simulação concluída':'Configuração salva'}</h1><p>{demo?'A demonstração não altera as câmeras nem envia vídeos.':trial?'As contas e os perfis foram salvos somente no ambiente de teste. Nenhum gravador foi iniciado.':'As gravações continuam pausadas. Escolha uma câmera no painel para iniciar a captura e o envio.'}</p><button className="primary" onClick={finish}>{trial?'Encerrar teste':'Abrir câmeras'}</button></section></main>;
   return <main className="content compact setup">
     <div className="section-heading"><h1>Configurar câmeras e contas</h1><p>Conecte suas contas e escolha como receber o vídeo de cada câmera.</p></div>
     <ol className="steps">{steps.map((s,i)=><li key={s} aria-current={step===i?'step':undefined} className={step>=i?'passed':''}><span>{i<step?<Check size={16}/>:i+1}</span>{s}</li>)}</ol>

@@ -131,7 +131,7 @@ O déficit é a diferença entre 600 segundos e a soma das durações válidas,
 limitada a zero no mínimo. Lacunas de conexão, sobreposições e diferenças
 no relógio da câmera podem afetar essa estimativa.
 
-### Atualização incremental do painel e dos alertas 3.5
+### Atualização incremental do painel e dos alertas
 
 No notebook, execute na raiz do Connect com as dependências instaladas.
 
@@ -140,10 +140,19 @@ bash deploy/termux/package-panel.sh
 node --import tsx scripts/test-panel-package.ts
 ```
 
-O pacote em `data/sentinela-panel-3.5.0.tar.gz` contém somente `dist/`,
+O pacote em `data/sentinela-panel-3.7.4.tar.gz` contém somente `dist/`,
 `src/server.js` e `alerts.py`. A verificação usa uma pasta temporária, a demonstração
 em loopback e as dependências do notebook. O arquivo SHA-256 ao lado do
 pacote permite conferir a transferência. Esses comandos não instalam nada.
+
+Desde a 3.7.4, o painel usa `@fastify/send` diretamente para servir os
+arquivos da interface. A versão testada foi 4.2.1. O pacote incremental
+não substitui `node_modules`. Antes de ativá-lo, confirme que o módulo é
+resolvido a partir do diretório do servidor e valide o painel em separado.
+Para reproduzir a árvore auditada, prepare uma cópia isolada de
+`package.json` e `package-lock.json` com `npm ci --omit=dev --ignore-scripts`.
+Não execute `npm ci` sobre os módulos usados pelos gravadores em funcionamento.
+Mantenha as dependências anteriores disponíveis para reversão.
 
 Antes da atualização, confira a versão do Node, os módulos já instalados,
 os arquivos auxiliares Python, o go2rtc e o comando do serviço web no aparelho.

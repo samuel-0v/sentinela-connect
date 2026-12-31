@@ -1,0 +1,76 @@
+@import url("./tokens.css");
+@font-face{font-family:"Noto Sans";src:url("./NotoSans-Medium.ttf") format("truetype");font-weight:500;font-display:swap}
+@font-face{font-family:"Noto Sans Mono";src:url("./NotoSansMono-Medium.ttf") format("truetype");font-weight:500;font-display:swap}
+
+/* Used by the React shell and the same-origin recording player. */
+:root {
+  color-scheme:light;
+  --bg:var(--bl-cor-papel);
+  --ink:#11263b;
+  --soft:#344e65;
+  --line:#294c6c38;
+  --raised:#fff;
+  --tint:#d4e6f8;
+  --accent:#204d79;
+  --bar:#36658f;
+  --ok:#136448;
+  --warn:#834804;
+  --danger:#9c3029;
+  --action:var(--bl-cor-profundo);
+  --onAction:white;
+  --glass:#ffffffae;
+  --header:#e1effcbb;
+  --shadow:inset 0 1px #fff8,0 10px 30px #1523340b;
+  --sky:radial-gradient(ellipse at 72% 0,#b8d6f2,transparent 56%),radial-gradient(ellipse at 89% 60%,#f4dfca,transparent 54%),var(--bg);
+}
+:root[data-theme="dark"],:root.dark {
+  color-scheme:dark;
+  --bg:#0f1e2d;
+  --ink:#f8fbff;
+  --soft:#d2e0ef;
+  --line:#ffffff36;
+  --raised:var(--bl-cor-painel);
+  --tint:#314e6c;
+  --accent:var(--bl-cor-gelo);
+  --bar:var(--bl-cor-mineral);
+  --ok:var(--bl-cor-ativo);
+  --warn:var(--bl-cor-espera);
+  --danger:var(--bl-cor-erro);
+  --action:linear-gradient(#e2f2ff,#a9c9eb);
+  --onAction:#10263b;
+  --glass:linear-gradient(125deg,#ffffff13,#ffffff04),#19253694;
+  --header:#10294580;
+  --shadow:inset 0 1px #ffffff22,0 12px 32px #0712201c;
+  --sky:radial-gradient(ellipse 50% 43% at 71% 0,#3e66a2,transparent 80%),
+    radial-gradient(ellipse 62% 68% at 96% 53%,#79431e,transparent 88%),
+    radial-gradient(ellipse at 0 20%,#173d5a,transparent 66%),
+    linear-gradient(155deg,#091824,#131e30 56%,#303222);
+}
+@media(prefers-reduced-transparency:reduce){
+  html:root,html:root.dark,html:root[data-theme]{--glass:var(--raised);--header:var(--raised);--sky:var(--bg);--shadow:none}
+}
+
+/* One native, keyboard-accessible picker in both players. */
+.viewer .viewer-title select.camera-picker,.filters select.camera-picker {
+  appearance:none;
+  display:block;
+  width:168px;
+  min-width:0;
+  max-width:100%;
+  height:44px;
+  padding:0 36px 0 14px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  color:var(--ink);
+  background:
+    linear-gradient(45deg,transparent 48%,currentColor 50% 68%,transparent 70%) right 19px center / 7px 7px no-repeat,
+    linear-gradient(-45deg,transparent 48%,currentColor 50% 68%,transparent 70%) right 14px center / 7px 7px no-repeat,
+    var(--glass);
+  font:500 16px/1.3 var(--bl-tipo-texto);
+  letter-spacing:-.015em;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+select.camera-picker option{background:var(--raised);color:var(--ink)}
+select.camera-picker:hover{border-color:var(--accent)}

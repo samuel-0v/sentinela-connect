@@ -3,9 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover" />
-    <title>Sentinela Connect 3.5 · Painel local</title>
+    <link rel="icon" type="image/png" sizes="192x192" href="/assets/beiral/local-192.png" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/beiral/local.svg" />
+    <link rel="apple-touch-icon" href="/assets/beiral/local-192.png" />
+    <link rel="stylesheet" href="/assets/beiral/brand.css" />
+    <link rel="manifest" href="/assets/beiral/connect.webmanifest" />
+    <meta name="theme-color" content="#0F1E2D" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Connect Local" />
+    <title>Sentinela Connect 3.7 · Painel local</title>
   </head>
   <body>
+    <div id="connect-opening" aria-hidden="true" style="display:none">
+      <img width="96" height="96" alt="" src="/assets/beiral/local.svg" />
+      <img width="228" alt="" src="/assets/beiral/connect-escuro.svg" />
+      <span>Painel local</span>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

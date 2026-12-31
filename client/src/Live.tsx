@@ -1,5 +1,8 @@
+import {createPortal} from 'react-dom';
+import {useLiveZoom} from './liveZoom';
+import {CameraPicker} from './CameraPicker';
 import {useEffect,useRef,useState,type RefObject} from 'react';
-import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,ArrowLeftRight,Cctv,ChevronDown,Clock3,Grid2X2,Maximize,Minimize,Move,PictureInPicture2,Play,RotateCw,Square,SquareDashed,Volume2,VolumeX} from 'lucide-react';
+import {ArrowDown,ArrowLeft,ArrowRight,ArrowUp,ArrowLeftRight,Cctv,ZoomIn,Clock3,Grid2X2,Maximize,Minimize,Move,PictureInPicture2,Play,RotateCw,Square,SquareDashed,Volume2,VolumeX} from 'lucide-react';
 import type {Device} from './Cameras';
 import type {Direction} from './ptzFeedback';
 import {api} from './api';
@@ -10,8 +13,8 @@ type Quality='main'|'sub';
 type Props={device:Device;devices:Device[];choose:(id:string)=>void;go:(page:'live'|'playback')=>void};
 const layouts=[['grid','Grade',Grid2X2],['pip','PiP',PictureInPicture2],['single','Uma',SquareDashed]] as const;
 
-function Tile({device,selected,sound,quality,layout,activate}:{
-  device:Device;selected:boolean;sound:boolean;quality:Quality;layout:Layout;activate:()=>void
+function Tile({device,selected,sound,quality,layout,activate,zoomSlot}:{
+  device:Device;selected:boolean;sound:boolean;quality:Quality;layout:Layout;activate:()=>void;zoomSlot:HTMLSpanElement|null
 }){
   const {id:camera,simulated=false}=device;
   const shared=!!device.sharedLive,rtc=!shared||!!device.sharedLive?.rtc;
@@ -30,17 +33,26 @@ function Tile({device,selected,sound,quality,layout,activate}:{
     return ()=>{element.muted=true};
   },[ready,selected,sound]);
   const mini=layout==='pip'&&!selected;
+  const {surface,zoom,dragged,cycle}=useLiveZoom(video,ready&&!mini);
+  const zoomLabel=Number(zoom.toFixed(1)).toLocaleString('pt-BR')+'×';
   return <div className={'live-tile '+(selected?'primary-feed':'secondary-feed')} data-camera={camera}>
     <video ref={video} className={simulated&&camera!=='sala'?'demo-mono':undefined} playsInline disablePictureInPicture aria-label={device.name} onResize={e=>{
       const v=e.currentTarget;
       setResolution(v.videoWidth?v.videoWidth+' × '+v.videoHeight:'');
     }}/>
-    <button type="button" className="tile-hit" onClick={activate}
+    <button type="button" ref={surface} className="tile-hit" data-zoomed={zoom>1}
+      onClick={event=>{if(!event.detail||!dragged.current)activate()}}
       aria-label={(mini?'Tornar principal ':layout==='grid'?'Ampliar ':layout==='pip'?'Voltar à grade de ':'Tela cheia de ')+device.name}>
       <span className="feed-name"><i className={ready?'connected':''}/>{device.name}</span>
       {ready&&!mini&&<span className="feed-meta">{status.message} {resolution}</span>}
       {ready&&layout==='grid'&&<Maximize className="expand-feed" size={18}/>}
     </button>
+    {selected&&zoomSlot&&createPortal(
+      <button className="live-zoom" type="button" onClick={cycle} disabled={!ready}
+        aria-label={'Zoom digital de '+device.name+' · '+zoomLabel}
+        title={'Zoom de '+device.name+' · Ampliar até 4× e voltar a 1×'}>
+        <ZoomIn/>{zoomLabel}
+      </button>,zoomSlot)}
     {!ready&&<div className="live-progress" role="status">
       {!mini&&<span>{status.message}</span>}
       {status.state==='failed'?<button onClick={()=>retry(n=>n+1)} aria-label={'Reconectar '+device.name}><RotateCw size={16}/>{!mini&&'Reconectar'}</button>:
@@ -111,6 +123,7 @@ export function Live({device,devices,choose,go}:Props){
   const [other,setOther]=useState<string>();
   const [expanded,setExpanded]=useState(false);
   const wall=useRef<HTMLDivElement>(null);
+  const [zoomSlot,setZoomSlot]=useState<HTMLSpanElement|null>(null);
   const second=devices.find(d=>d.id===other&&d.id!==device.id)??devices.find(d=>d.id!==device.id);
   const layout=second?mode:'single';
   const visible=devices.filter(d=>d.id===device.id||layout!=='single'&&d.id===second?.id);
@@ -146,11 +159,7 @@ export function Live({device,devices,choose,go}:Props){
   return <main className="viewer live-page">
     <div ref={wall} className={'live-wall'+(expanded?' live-expanded':'')}>
       <div className="viewer-title">
-        <h1>{device.name}<ChevronDown size={20}/>
-          <select value={device.id} aria-label="Câmera selecionada" onChange={e=>select(e.target.value)}>
-            {devices.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-        </h1>
+        <CameraPicker device={device} devices={devices} choose={select}/>
         {second&&<div className="live-modes" role="group" aria-label="Exibição ao vivo">
           {layouts.map(([id,title,Icon])=><button key={id} aria-pressed={id===layout} onClick={()=>setMode(id)}><Icon size={17}/>{title}</button>)}
         </div>}
@@ -161,12 +170,13 @@ export function Live({device,devices,choose,go}:Props){
           <button onClick={()=>setRunning(true)}><Play size={17}/>Iniciar ao vivo</button>
         </div>
       </div>:<div className={'live-deck layout-'+layout}>
-        {visible.map(d=><Tile key={d.id} device={d} selected={d.id===device.id} sound={sound} quality={quality} layout={layout} activate={()=>activate(d.id)}/>)}
+        {visible.map(d=><Tile key={d.id} device={d} selected={d.id===device.id} sound={sound} quality={quality} layout={layout} zoomSlot={zoomSlot} activate={()=>activate(d.id)}/>)}
       </div>}
       <div className="live-toolbar">
         {running?<><button aria-label={sound?'Silenciar':'Ativar som'} aria-pressed={sound} onClick={()=>setSound(!sound)}>{sound?<Volume2/>:<VolumeX/>}</button>
-          {second&&<button aria-label="Trocar câmera principal" onClick={()=>select(second.id)}><ArrowLeftRight/>Trocar</button>}
-          {canMove&&<button aria-pressed={motion} onClick={()=>setMotion(!motion)}><Move/>Mover</button>}
+          {second&&<button aria-label="Trocar câmera principal" onClick={()=>select(second.id)}><ArrowLeftRight/><span>Trocar</span></button>}
+          <span className="zoom-slot" ref={setZoomSlot}/>
+          {canMove&&<button aria-label="Mover" aria-pressed={motion} onClick={()=>setMotion(!motion)}><Move/><span>Mover</span></button>}
           <button className="expand-wall" aria-label={expanded?'Sair da tela cheia':'Tela cheia'} onClick={()=>void fullscreen()}>{expanded?<Minimize/>:<Maximize/>}</button>
           <button className="end-live" onClick={stop} aria-label="Encerrar ao vivo"><Square/><span>Encerrar</span></button></>:
           <><label>Qualidade <select value={quality} onChange={e=>setQuality(e.target.value as Quality)}>
@@ -178,6 +188,7 @@ export function Live({device,devices,choose,go}:Props){
     <div className="live-notes">
       <div><span className={'view-record '+(device.recording?'rec':'')}>{device.name} · {device.recording?'Gravando':device.active?'Conectando':'Gravação pausada'}</span>
       <p>{!running?'A transmissão começa quando você toca em Iniciar ao vivo.':layout==='grid'?'Toque em uma câmera para ampliar. O som acompanha a câmera selecionada.':layout==='pip'?'Toque na miniatura para trocar ou na imagem principal para voltar à grade.':'Apenas a câmera selecionada está sendo exibida.'}</p>
+      {running&&<p>A lupa amplia a câmera selecionada até 4× e volta a 1×. Você também pode ampliar com dois dedos e arrastar a imagem.</p>}
       {running&&!device.simulated&&<p>{quality==='main'?'Alta · 540p':'Leve · 360p'} · Encerrar o ao vivo mantém a gravação.</p>}
       {device.sharedLive&&<p>Transmissão compartilhada · {device.sharedLive.viewers} espectadores · {device.sharedLive.encoders} conversões</p>}</div>
       {running&&<button onClick={()=>go('playback')}><Clock3 size={17}/>Gravações</button>}

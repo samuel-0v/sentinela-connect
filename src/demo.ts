@@ -119,7 +119,7 @@ export function demoApi(req:FastifyRequest,reply:FastifyReply){
       const input=(req.body as {cameras:Row[]})?.cameras;
       if(!Array.isArray(input)||!input.length)return reply.code(400).send({error:'Adicione uma câmera.'});
       const clean=input.map(({id,name,host,mode,deviceId})=>({id,name,host,mode,deviceId}));
-      writePrivate('profiles.json',JSON.stringify(clean));
+      if(!panelDemo)writePrivate('profiles.json',JSON.stringify(clean));
       return reply.send({ok:true});
     }
     case 'GET /api/playback':return reply.send({items:[]});

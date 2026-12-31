@@ -41,7 +41,7 @@ function Snapshot({id,cycle}:{id:string;cycle:number}){
 function CameraTile({camera:d,cycle,open,stale}:{camera:Device;cycle:number;open:Open;stale:boolean}){
   const Upload=stale||!d.drive?CloudOff:d.pending||d.unsent?CloudUpload:CloudCheck;
   const sync=stale?'Drive sem atualização':!d.drive?'Drive não configurado':d.pending?d.pending+(d.pending===1?' bloco pendente':' blocos pendentes'):
-    d.unsent?d.unsent+(d.unsent===1?' trecho a enviar':' trechos a enviar'):d.lastUpload?'Drive em dia':'Drive sem envios';
+    d.unsent?d.unsent+(d.unsent===1?' trecho a enviar':' trechos a enviar'):d.lastUpload?'Drive atualizado às '+time(d.lastUpload):'Drive sem envios';
   const state=stale?'Sem atualização':d.recording?'Gravando':d.active?'Conectando':'Pausada';
   return <article className="camera-tile">
     <button className="recent-shot" aria-label={'Abrir '+d.name+' ao vivo'} onClick={()=>open('live',d.id)}>
@@ -50,7 +50,7 @@ function CameraTile({camera:d,cycle,open,stale}:{camera:Device;cycle:number;open
     </button>
     <div className="tile-details">
       <div><h2>{d.name}</h2>
-        <span className={'tile-sync '+(stale||d.pending||!d.drive?'waiting':'')} title={d.lastUpload?'Último envio às '+time(d.lastUpload):undefined}>
+        <span className={'tile-sync '+(stale||d.pending||d.unsent||!d.drive?'waiting':'')} title={d.lastUpload?'Último envio às '+time(d.lastUpload):undefined}>
           <Upload size={16}/>{sync}
         </span>
       </div>
@@ -77,6 +77,7 @@ function BatteryStatus({charge}:{charge:Charge|null}){
   return <div className={'health-item battery-item'+(low?' low':'')}>
     <dt><Icon size={18}/>Bateria</dt>
     <dd>{charge?<><strong>{charge.percent}%</strong> {charge.plugged?'Na tomada':'Fora da tomada'}
+      <meter min={0} max={100} value={charge.percent} aria-label="Carga da bateria" />
       <small>{charge.rate?'Consumo de '+charge.rate.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% por hora':charge.plugged?'Energia conectada':'Estimando consumo…'}</small>
       {minutes!==null&&<small>Autonomia estimada · {Math.floor(minutes/60)} h {minutes%60} min</small>}
       <small>{charge.temperature!=null?charge.temperature.toLocaleString('pt-BR')+' °C · ':''}Leitura às {time(charge.at)}</small></>:<>Sem leitura<small>Verifique o Termux:API</small></>}</dd>
@@ -105,11 +106,16 @@ export function Dashboard({devices,stale,reload,open}:{devices:Device[];stale:bo
     try{await reload()}finally{setRefreshing(false)}
   }
   const count=devices.filter(d=>d.recording).length;
+  const allRecording=!stale && devices.length>0 && count===devices.length;
+  const recordingStatus=stale?'Atualização indisponível':
+    !devices.length?'Consultando câmeras…':
+    allRecording?count+(count===1?' câmera gravando':' câmeras gravando'):
+    count+' de '+devices.length+' gravando';
   return <main className="overview">
     <div className="home-heading">
-      <div><h1>Minhas câmeras</h1><p>{stale?'Atualização indisponível':devices.length?count+' de '+devices.length+' gravando':'Consultando câmeras…'}</p></div>
+      <div><h1>Minha casa</h1><p className={allRecording?'all-recording':undefined}>{recordingStatus}</p></div>
       <button className="icon-action" aria-label="Atualizar painel" title="Atualizar painel" disabled={refreshing} onClick={()=>void refresh()}><RefreshCw size={18}/></button>
-      <button className="manage-home" onClick={()=>open('cameras')} disabled={!devices.length}><Settings2 size={18}/>Gerenciar</button>
+      <button className="manage-home" aria-label="Gerenciar câmeras" title="Gerenciar câmeras" onClick={()=>open('cameras')} disabled={!devices.length}><Settings2 size={18}/><span>Gerenciar</span></button>
     </div>
     <div className="camera-grid">{devices.map(d=><CameraTile key={d.id} camera={d} cycle={cycle} open={open} stale={stale}/>)}</div>
     <section className="home-health" aria-labelledby="health-title">
@@ -121,7 +127,7 @@ export function Dashboard({devices,stale,reload,open}:{devices:Device[];stale:bo
         <Resource label="Memória" value={summary.memory} ram/>
         <div className="health-item"><dt><Timer size={18}/>Painel ativo há</dt><dd><strong>{uptime(summary.uptime)}</strong></dd></div>
       </dl>}
-      {summary?.android&&<BatteryChart samples={summary.batteryHistory??[]}/>}
+      {summary?.android&&<details className="battery-history"><summary>Histórico da bateria</summary><BatteryChart samples={summary.batteryHistory??[]}/></details>}
     </section>
   </main>;
 }

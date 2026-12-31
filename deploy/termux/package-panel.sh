@@ -17,11 +17,24 @@ if grep -Eq 'runRecorder\(|function runRecorder|function uploadBundle' "$stage/s
   exit 1
 fi
 if find "$stage" -type l -print -quit | grep -q . || \
-   find "$stage" -type f ! \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.wasm' -o -name 'COPYING*' -o -name 'NOTICE.txt' \) -print -quit | grep -q .; then
+   find "$stage" -type f ! \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.wasm' -o -name 'COPYING*' -o -name 'NOTICE.txt' \
+     -o -path "$stage/dist/assets/beiral/LICENCA.txt" \
+     -o -path "$stage/dist/assets/beiral/NotoSans-Medium.ttf" \
+     -o -path "$stage/dist/assets/beiral/NotoSansMono-Medium.ttf" \
+     -o -path "$stage/dist/assets/beiral/connect-claro.svg" \
+     -o -path "$stage/dist/assets/beiral/connect-escuro.svg" \
+     -o -path "$stage/dist/assets/beiral/local-192.png" \
+     -o -path "$stage/dist/assets/beiral/local-512.png" \
+     -o -path "$stage/dist/assets/beiral/maskable-192.png" \
+     -o -path "$stage/dist/assets/beiral/maskable-512.png" \
+     -o -path "$stage/dist/assets/beiral/connect.webmanifest" \
+     -o -path "$stage/dist/assets/beiral/local.svg" \) -print -quit | grep -q .; then
   echo 'Arquivo inesperado no painel.' >&2
   exit 1
 fi
 test -s "$stage/dist/assets/recordings/index.html"
+test -s "$stage/dist/connect-sw.js"
+test -s "$stage/dist/assets/beiral/connect.webmanifest"
 version=$(node -p 'require("./package.json").version')
 file="sentinela-panel-$version.tar.gz"
 install -m600 deploy/termux/alerts.py "$stage/alerts.py"

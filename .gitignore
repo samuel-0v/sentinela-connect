@@ -33,6 +33,9 @@
 /scripts/*
 !/scripts/*.sh
 !/scripts/build-termux.mjs
+!/scripts/test-ptz-live.mjs
+!/scripts/test-install-connect.mjs
+!/scripts/test-connect-address.mjs
 !/scripts/*.ts
 !/deploy/
 /deploy/*
@@ -73,6 +76,7 @@
 # Read-only recording player and its unmodified LGPL decoder
 !/client/public/
 /client/public/*
+!/client/public/connect-sw.js
 !/client/public/assets/
 /client/public/assets/*
 !/client/public/assets/recordings/
@@ -86,3 +90,20 @@
 !/client/public/assets/recordings/libmedia/*.wasm
 !/client/public/assets/recordings/libmedia/COPYING*
 !/client/public/assets/recordings/libmedia/NOTICE.txt
+
+# Beiral Luz · only the approved Connect assets
+!/client/public/assets/beiral/
+/client/public/assets/beiral/*
+!/client/public/assets/beiral/LICENCA.txt
+!/client/public/assets/beiral/NotoSans-Medium.ttf
+!/client/public/assets/beiral/NotoSansMono-Medium.ttf
+!/client/public/assets/beiral/connect-claro.svg
+!/client/public/assets/beiral/connect-escuro.svg
+!/client/public/assets/beiral/local.svg
+!/client/public/assets/beiral/local-192.png
+!/client/public/assets/beiral/local-512.png
+!/client/public/assets/beiral/maskable-192.png
+!/client/public/assets/beiral/maskable-512.png
+!/client/public/assets/beiral/connect.webmanifest
+!/client/public/assets/beiral/tokens.css
+!/client/public/assets/beiral/brand.css

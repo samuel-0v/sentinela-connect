@@ -92,8 +92,8 @@ async function checkFallback(playlist:string,killAudio:boolean){
     const {origin,pathname:url}=new URL(req.url());
     if(origin!=='https://test.invalid')return route.abort();
     if(url==='/live')return route.fulfill({path:'dist/index.html'});
-    if(/^\/assets\/[\w.-]+$/.test(url))return route.fulfill({path:'dist'+url});
-    if(url==='/api/health')return route.fulfill({json:{firstRun:false}});
+    if(/^\/assets\/(?:beiral\/)?[\w.-]+$/.test(url))return route.fulfill({path:'dist'+url});
+    if(url==='/api/health')return route.fulfill({json:{ok:true,firstRun:false}});
     if(url==='/api/me')return route.fulfill({json:{username:'test'}});
     if(url==='/api/cameras')return route.fulfill({json:[{id:'test',name:'Test',active:true,recording:true,
       sharedLive:{...pool.stats('test'),rtc:true}}]});
@@ -109,19 +109,19 @@ async function checkFallback(playlist:string,killAudio:boolean){
     return file?route.fulfill({path:file}):route.fulfill({status:404});
   });
   await page.goto('https://test.invalid/live');
-  await page.getByText('Iniciar ao vivo').click();
-  const status=page.getByRole('status');
-  await status.filter({hasText:'Ao vivo · WebRTC'}).waitFor({timeout:15000});
+  await page.getByRole('button',{name:'Iniciar ao vivo',exact:true}).click();
+  const status=page.locator('.primary-feed .feed-meta');
+  await status.filter({hasText:'WebRTC'}).waitFor({timeout:15000});
   // Only the test's child FFmpeg inside this temporary rendition directory.
   const pids=workers(playlist);
   assert.equal(pids.length,2);
   const worker=pids.find(proc=>proc.audio===killAudio);
   assert.ok(worker);
   process.kill(worker.pid,'SIGKILL');
-  await status.filter({hasText:'Ao vivo · HLS'}).waitFor({timeout:30000});
+  await status.filter({hasText:'HLS'}).waitFor({timeout:30000});
   await page.waitForFunction(()=>document.querySelector('video')!.currentTime>0);
   console.log('WebRTC → HLS OK');
-  await page.getByText('Encerrar ao vivo',{exact:true}).click();
+  await page.getByRole('button',{name:'Encerrar ao vivo'}).click();
   await wait(200);
   await page.close();
 }

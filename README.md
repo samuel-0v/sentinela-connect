@@ -174,7 +174,13 @@ No Termux, use `sv status "$HOME/sentinela-connect/data/services/alerts"`.
 Os testes usam uma entrega simulada e dados temporários. Para executá-los,
 rode `python3 -B deploy/termux/test_alerts.py` e `npm test`.
 
-### Demonstração do painel 3.0
+### Demonstração do painel 3.7 · Beiral Luz
+
+O símbolo com uma casa verde e o texto “Local” identificam o Connect. A marca,
+os ícones e as fontes ficam em `client/public/assets/beiral/`. O painel e o
+player compartilham esses recursos sem buscar arquivos no site público.
+A preferência de tema continua salva no navegador. Na tela Minha casa,
+expanda Histórico da bateria para consultar carga e temperatura.
 
 Após `npm run build`, execute `npm run demo:panel` e abra
 [127.0.0.1:8767](http://127.0.0.1:8767/). A conta inicial de demonstração usa
@@ -266,3 +272,51 @@ das últimas 24 horas. A seção do gravador mostra o consumo fora da tomada e
 a autonomia estimada. Em **Alertas → Preferências**, selecione os avisos de
 energia, temperatura e lacunas nas gravações. Consulte os [critérios do
 monitor](deploy/termux/README.md#histórico-e-novos-eventos-da-versão-35).
+
+### Connect Local 3.7.5 no notebook
+
+Use a demonstração em `http://127.0.0.1:8767/`. Em um navegador compatível,
+escolha **Instalar Connect** no login ou em Ajustes. O navegador decide se
+oferece a instalação ou apenas um atalho. O aplicativo abre em Minha casa
+quando há sessão válida. A tela de acesso continua obrigatória sem sessão.
+
+A exceção de segurança para loopback só vale no próprio aparelho.
+O acesso por IP da rede exige HTTPS confiável no navegador. Não ignore
+avisos de certificado. Mudar IP, porta ou protocolo muda a origem.
+Não há descoberta automática, migração de sessão ou cache de gravações.
+O service worker não escreve no Cache Storage e só oferece uma tela de
+indisponibilidade em caso de falha de rede nas páginas principais.
+
+Em Ao vivo, a lupa da barra inferior controla a câmera selecionada.
+Toque para alternar entre 1×, 2×, 3× e 4× ou aproxime a
+imagem com dois dedos. Arraste para mudar o enquadramento. Com foco na
+imagem, use +, −, 0 e as setas. O zoom digital atua só na visualização.
+
+A partir da 3.7.1, falhas de rede na verificação de acesso permitem tentar
+novamente na mesma tela. Só a resposta de sessão ausente abre o login
+para um painel configurado. Com sessão aberta, o Connect verifica a versão
+da interface ao voltar ao primeiro plano, recuperar a rede e a cada 30 minutos
+em primeiro plano. O aviso **Recarregar painel** aguarda um toque para evitar
+interromper a reprodução. Salve edições pendentes antes de recarregar.
+
+Em **Ajustes → Instalar Connect** ou **Connect instalado**, a versão 3.7.2
+mostra a conexão, a ativação do serviço do app e a disponibilidade da
+instalação. O diagnóstico usa apenas recursos locais do navegador.
+Um contexto seguro não comprova por si só a confiança no certificado.
+Quando o navegador bloqueia a página antes de abri-la, o diagnóstico
+não pode ser executado. Não ignore avisos de certificado.
+A opção **Verificar novamente** repete o registro do serviço sem sair
+da tela. A ausência de convite automático não comprova incompatibilidade.
+
+Na 3.7.3, **O endereço mudou?** explica como recuperar o acesso em Ajustes
+e na tela de indisponibilidade. Em navegações principais controladas pelo
+service worker, após 10 segundos sem resposta aparece a ajuda local.
+Esse limite não se aplica às APIs, às gravações nem ao vídeo ao vivo.
+O aplicativo não procura dispositivos, não aceita um endereço alternativo
+e não transfere credenciais. Confirme o novo endereço no gravador e teste
+a nova instalação antes de remover a antiga. Se só a porta mudar, a origem
+muda, mas os cookies podem continuar disponíveis no mesmo host.
+
+Com a demonstração em funcionamento na porta 8767, execute
+`node scripts/test-connect-address.mjs` para validar a troca entre dois
+hosts de loopback em perfil temporário do Chromium.

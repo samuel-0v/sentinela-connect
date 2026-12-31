@@ -3,16 +3,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" href="../beiral/local.svg">
 <title>Gravações · Sentinela Connect</title>
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="../beiral/brand.css">
 <link rel="stylesheet" href="connect.css">
 <script type="module" src="archive.js"></script>
 </head><body class="recordings">
 <main class="library">
  <div id="archive">
   <div class="filters">
-    <select id="camera" aria-label="Câmera"></select>
+    <select id="camera" class="camera-picker" aria-label="Câmera selecionada"></select>
     <div class="modes" id="sources"><button id="drive">Drive</button><button id="local">Última hora</button></div>
     <div class="dates"><button id="today">Hoje</button><button id="yesterday">Ontem</button>
     <input type="date" id="day" hidden>

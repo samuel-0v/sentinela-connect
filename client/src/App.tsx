@@ -1,3 +1,5 @@
+import { UpdateNotice } from './UpdateNotice';
+import { AddressHelp, InstallConnect } from './InstallConnect';
 import { Dashboard } from './Dashboard';
 import { Playback, clearRecordingHistory } from './Playback';
 import { Live } from './Live';
@@ -6,16 +8,13 @@ import Setup from './Setup';
 import { Cameras, type Device } from './Cameras';
 import Alerts from './Alerts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, House, Cctv, ChevronRight, Clock3, KeyRound, LockKeyhole, LogOut, Moon, Radio, Settings, Sun } from 'lucide-react';
+import { Bell, Cctv, ChevronRight, KeyRound, LockKeyhole, LogOut, Moon, Settings, Sun } from 'lucide-react';
 
 function Logo({ href, onClick }: { href: string; onClick?: React.MouseEventHandler<HTMLAnchorElement> }) {
-  return <a className="logo" href={href} onClick={onClick}>
-    <svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-      <path d="M4 13V9Q4 4 9 4H13 M23 4H27Q32 4 32 9V13 M32 23V27Q32 32 27 32H23 M13 32H9Q4 32 4 27V23" />
-      <circle cx="18" cy="18" r="7" />
-      <circle cx="18" cy="18" r="1.6" fill="currentColor" stroke="none" />
-    </svg>
-    Sentinela <span>Connect</span>
+  return <a className="logo" aria-label="Sentinela Connect local, início" href={href} onClick={onClick}>
+    <img className="logo-light" src="/assets/beiral/connect-claro.svg" alt="Sentinela Connect" />
+    <img className="logo-dark" src="/assets/beiral/connect-escuro.svg" alt="Sentinela Connect" />
+    <span className="local-label">Local</span>
   </a>;
 }
 
@@ -46,6 +45,7 @@ function Login({ onSuccess, create, demo, trial, theme, toggleTheme }: {
     {trial && <div className="demo-bar">Primeiro acesso · Teste com contas reais. Use uma senha local exclusiva antes de conectar suas contas.</div>}
     <main className="content login-layout"><section className="login-card" aria-labelledby="login-title">
       <div className="login-copy">
+        <img width="64" height="64" src="/assets/beiral/local.svg" alt="" />
         <h1 id="login-title">{create ? 'Crie seu acesso local' : 'Acesse sua conta'}</h1>
         <p>{create ? 'Escolha uma senha de pelo menos 10 caracteres para proteger o painel neste computador.' : demo ? 'Demonstração com dados fictícios. Use a conta de teste deste notebook.' : 'Entre para visualizar as câmeras e as gravações da sua casa.'}</p>
       </div>
@@ -58,6 +58,7 @@ function Login({ onSuccess, create, demo, trial, theme, toggleTheme }: {
         <button className="primary full" disabled={busy}>{busy ? 'Aguarde…' : create ? 'Criar acesso e configurar' : 'Entrar'}</button>
       </form>
       <p className="login-security"><LockKeyhole size={16} />Acesso local da residência</p>
+      {!trial && !create && <InstallConnect/>}
     </section></main>
   </div>;
 }
@@ -75,11 +76,11 @@ const screenPaths: Record<Screen, string> = {
   setup: '/setup',
 };
 const navigation = [
-  ['home', 'Início', House],
-  ['live', 'Ao vivo', Radio],
-  ['playback', 'Gravações', Clock3],
-  ['alerts', 'Alertas', Bell],
-  ['settings', 'Ajustes', Settings],
+  ['home', 'Início', 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z'],
+  ['live', 'Ao vivo', 'M8 7a7 7 0 0 0 0 10m8 0a7 7 0 0 0 0-10M5 4a11 11 0 0 0 0 16m14 0a11 11 0 0 0 0-16M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0'],
+  ['playback', 'Gravações', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2'],
+  ['alerts', 'Alertas', 'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3Zm5 10q2 2 4 0'],
+  ['settings', 'Ajustes', 'M3 7h5m4 0h9M3 17h10m4 0h4M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0'],
 ] as const;
 
 function route(): Screen {
@@ -105,6 +106,7 @@ export default function App() {
   const [panelDemo, setPanelDemo] = useState(false);
   const [demo, setDemo] = useState(false);
   const [create, setCreate] = useState(false);
+  const [unavailable,setUnavailable] = useState(false);
   const [checking, setChecking] = useState(true);
   const [screen, setScreen] = useState<Screen>(route);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -151,14 +153,30 @@ export default function App() {
   useEffect(()=>{if(!username)return;void reload();const t=setInterval(reload,10000);return ()=>clearInterval(t);},[username,reload]);
   useEffect(()=>{const update=()=>{setIncidentAt(undefined);setScreen(route())};window.addEventListener('popstate',update);return ()=>window.removeEventListener('popstate',update);},[]);
   useEffect(() => {
-    api<{firstRun:boolean;demo:boolean;panelDemo?:boolean;trial:boolean}>('/api/health').then(async health=>{
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let active = true;
+    async function start() {
+      const options = {signal:controller.signal, cache:'no-store' as const};
+      const health = await api<{ok:boolean;firstRun:boolean;demo:boolean;panelDemo?:boolean;trial:boolean}>('/api/health',options);
+      if (!active) return;
+      if (health.ok !== true || typeof health.firstRun !== 'boolean') throw Error();
       setPanelDemo(!!health.panelDemo);setCreate(health.firstRun);setDemo(health.demo);setTrial(!!health.trial);
-      if(!health.firstRun){
-        const me=await api<{username:string;needsSetup:boolean}>('/api/me');
-        setUsername(me.username);
-        if(me.needsSetup && location.pathname==='/')navigate('setup');
-      }
-    }).catch(()=>setUsername(null)).finally(()=>setChecking(false));
+      if (health.firstRun) return;
+      const response = await fetch('/api/me',options);
+      if (response.status === 401) return;
+      if (!response.ok) throw Error();
+      const me = await response.json();
+      if (!active) return;
+      if (typeof me.username !== 'string' || !me.username) throw Error();
+      setUsername(me.username);
+      if(me.needsSetup && location.pathname==='/')navigate('setup');
+    }
+    start().catch(()=>{if(active)setUnavailable(true)}).finally(()=>{
+      clearTimeout(timer);
+      if(active)setChecking(false);
+    });
+    return ()=>{active=false;clearTimeout(timer);controller.abort()};
   },[]);
 
   const [incidentAt,setIncidentAt]=useState<number>();
@@ -192,7 +210,16 @@ export default function App() {
     }
   }
 
-  if (checking) return <div className="boot" role="status">Carregando Sentinela…</div>;
+  if (checking) return <div className="boot" role="status"><img width="72" height="72" src="/assets/beiral/local.svg" alt="Carregando Sentinela Connect local" /></div>;
+  if (unavailable) return <main className="login-page login-layout content">
+    <section className="login-card login-copy" role="alert">
+      <img width="64" height="64" src="/assets/beiral/local.svg" alt="" />
+      <h1>Painel indisponível</h1>
+      <p>Não foi possível verificar o acesso ao Connect. Confira o Wi-Fi de casa e se o gravador está ligado.</p>
+      <button className="primary full" onClick={()=>location.reload()}>Tentar novamente</button>
+      <AddressHelp/>
+    </section>
+  </main>;
   if (!username) return <Login demo={demo} trial={trial} create={create} theme={theme} toggleTheme={toggleTheme}
     onSuccess={name => { setUsername(name); setCreate(false); if (create || (demo&&!panelDemo) || trial) navigate('setup'); }} />;
 
@@ -203,11 +230,11 @@ export default function App() {
     <header className="topbar"><div className="bar-inner">
       <Logo href={screenPaths[trial ? 'setup' : 'home']} onClick={event => follow(event, trial ? 'setup' : 'home')} />
       {!trial && <nav className="connect-nav" aria-label="Painel">
-        {navigation.map(([id, title, Icon]) => {
+        {navigation.map(([id, title, path]) => {
           const current = screen === id || (id === 'settings' && (screen === 'setup'||screen==='cameras'));
           return <a key={id} href={screenPaths[id]} className={current ? 'active' : undefined}
             aria-current={current ? 'page' : undefined} onClick={event => follow(event, id)}>
-            <Icon size={20} />{title}
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>{title}
           </a>;
         })}
       </nav>}
@@ -221,13 +248,14 @@ export default function App() {
     </div></header>
 
     {trial && <div className="demo-bar">Teste com contas reais · Configuração isolada, sem gravação nem envio de vídeos.</div>}
-    {demo && <div className="demo-bar">{panelDemo?'Connect 3.5 · Câmeras e dados simulados':'Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.'}</div>}
+    {demo && <div className="demo-bar">{panelDemo?'Connect 3.7.5 · Câmeras e dados simulados':'Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.'}</div>}
     <div className="workspace">
+      {!trial && <UpdateNotice/>}
       {logoutError && <p className="panel-error" role="alert">{logoutError}</p>}
       {!trial && error && <p className="panel-error" role="alert">{error}</p>}
       {trial || screen === 'setup' ? wizard : screen === 'alerts' ? <Alerts devices={devices} demo={demo} open={(id,at)=>{chooseCamera(id);navigate(at===undefined?'live':'playback',at)}}/> : screen === 'settings' ?
         <main className="content compact settings">
-          <div className="title"><h1>Ajustes</h1><p>Sentinela Connect 3.5 · {panelDemo?'Demonstração local':location.protocol==='https:'?'Acesso pela rede':'Acesso local'}</p></div>
+          <div className="title"><h1>Ajustes</h1><p>Sentinela Connect 3.7.5 · {panelDemo?'Demonstração local':location.protocol==='https:'?'Acesso pela rede':'Acesso local'}</p></div>
           <div className="preferences">
             <section><h2>Monitoramento</h2><div className="settings-list">
               <button className="row settings-row" onClick={()=>navigate('cameras')}>
@@ -244,6 +272,7 @@ export default function App() {
               <button className="row settings-row" onClick={toggleTheme}>
                 {theme==='dark'?<Moon size={20}/>:<Sun size={20}/>}<span><strong>Tema {theme==='dark'?'escuro':'claro'}</strong><small>Usar tema {theme==='dark'?'claro':'escuro'} neste navegador</small></span><ChevronRight size={18}/>
               </button>
+              <InstallConnect settings/>
               <PasswordDialog demo={panelDemo}/>
               <button className="row settings-row" disabled={signingOut} onClick={()=>void logout()}>
                 <LogOut size={20}/><span><strong>{signingOut?'Saindo…':'Sair'}</strong><small>Encerrar a sessão neste navegador</small></span><ChevronRight size={18}/>
