@@ -1,10 +1,12 @@
-import { Playback, Live } from './Viewer';
+import { Dashboard } from './Dashboard';
+import { Playback, clearRecordingHistory } from './Playback';
+import { Live } from './Live';
 import { api } from './api';
 import Setup from './Setup';
 import { Cameras, type Device } from './Cameras';
 import Alerts from './Alerts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, Cctv, ChevronRight, Clock3, KeyRound, LockKeyhole, LogOut, Moon, Radio, Settings, Sun } from 'lucide-react';
+import { Bell, House, Cctv, ChevronRight, Clock3, KeyRound, LockKeyhole, LogOut, Moon, Radio, Settings, Sun } from 'lucide-react';
 
 function Logo({ href, onClick }: { href: string; onClick?: React.MouseEventHandler<HTMLAnchorElement> }) {
   return <a className="logo" href={href} onClick={onClick}>
@@ -45,7 +47,7 @@ function Login({ onSuccess, create, demo, trial, theme, toggleTheme }: {
     <main className="content login-layout"><section className="login-card" aria-labelledby="login-title">
       <div className="login-copy">
         <h1 id="login-title">{create ? 'Crie seu acesso local' : 'Acesse sua conta'}</h1>
-        <p>{create ? 'Escolha uma senha de pelo menos 10 caracteres para proteger o painel neste computador.' : demo ? 'Use o acesso de teste. Você poderá alterar a senha após entrar.' : 'Entre para visualizar as câmeras e as gravações da sua casa.'}</p>
+        <p>{create ? 'Escolha uma senha de pelo menos 10 caracteres para proteger o painel neste computador.' : demo ? 'Demonstração com dados fictícios. Use a conta de teste deste notebook.' : 'Entre para visualizar as câmeras e as gravações da sua casa.'}</p>
       </div>
       <form onSubmit={submit}>
         <label htmlFor="username">Usuário</label>
@@ -60,10 +62,11 @@ function Login({ onSuccess, create, demo, trial, theme, toggleTheme }: {
   </div>;
 }
 
-type Screen = 'playback' | 'live' | 'cameras' | 'settings' | 'setup' | 'alerts';
+type Screen = 'home' | 'playback' | 'live' | 'cameras' | 'settings' | 'setup' | 'alerts';
 type Theme = 'light' | 'dark';
 
 const screenPaths: Record<Screen, string> = {
+  home: '/',
   cameras: '/cameras',
   live: '/live',
   playback: '/recordings',
@@ -72,11 +75,11 @@ const screenPaths: Record<Screen, string> = {
   setup: '/setup',
 };
 const navigation = [
-  ['cameras', 'Câmeras', Cctv],
+  ['home', 'Início', House],
   ['live', 'Ao vivo', Radio],
   ['playback', 'Gravações', Clock3],
+  ['alerts', 'Alertas', Bell],
   ['settings', 'Ajustes', Settings],
-  ['alerts', 'Notificações', Bell],
 ] as const;
 
 function route(): Screen {
@@ -86,7 +89,7 @@ function route(): Screen {
   if (location.pathname === '/setup') {
     return new URLSearchParams(location.search).get('view') === 'ajustes' ? 'settings' : 'setup';
   }
-  return 'cameras';
+  return location.pathname==='/cameras'?'cameras':'home';
 }
 
 function ThemeButton({ theme, onToggle }: { theme: Theme; onToggle: () => void }) {
@@ -99,6 +102,7 @@ function ThemeButton({ theme, onToggle }: { theme: Theme; onToggle: () => void }
 export default function App() {
   const [username, setUsername] = useState<string | null>(null);
   const [trial, setTrial] = useState(false);
+  const [panelDemo, setPanelDemo] = useState(false);
   const [demo, setDemo] = useState(false);
   const [create, setCreate] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -145,10 +149,10 @@ export default function App() {
     }catch{setError('Falha ao atualizar as câmeras. Tentando novamente em 10 segundos.');}
   },[]);
   useEffect(()=>{if(!username)return;void reload();const t=setInterval(reload,10000);return ()=>clearInterval(t);},[username,reload]);
-  useEffect(()=>{const update=()=>setScreen(route());window.addEventListener('popstate',update);return ()=>window.removeEventListener('popstate',update);},[]);
+  useEffect(()=>{const update=()=>{setIncidentAt(undefined);setScreen(route())};window.addEventListener('popstate',update);return ()=>window.removeEventListener('popstate',update);},[]);
   useEffect(() => {
-    api<{firstRun:boolean;demo:boolean;trial:boolean}>('/api/health').then(async health=>{
-      setCreate(health.firstRun);setDemo(health.demo);setTrial(!!health.trial);
+    api<{firstRun:boolean;demo:boolean;panelDemo?:boolean;trial:boolean}>('/api/health').then(async health=>{
+      setPanelDemo(!!health.panelDemo);setCreate(health.firstRun);setDemo(health.demo);setTrial(!!health.trial);
       if(!health.firstRun){
         const me=await api<{username:string;needsSetup:boolean}>('/api/me');
         setUsername(me.username);
@@ -157,7 +161,9 @@ export default function App() {
     }).catch(()=>setUsername(null)).finally(()=>setChecking(false));
   },[]);
 
-  function navigate(next: Screen) {
+  const [incidentAt,setIncidentAt]=useState<number>();
+  function navigate(next: Screen,at?:number) {
+    setIncidentAt(at);
     if (location.pathname + location.search !== screenPaths[next]) history.pushState({}, '', screenPaths[next]);
     setScreen(next);
     window.scrollTo(0, 0);
@@ -176,6 +182,7 @@ export default function App() {
     setSigningOut(true);
     try {
       await api('/api/logout', { method: 'POST' });
+      clearRecordingHistory();
       setDevices([]);
       setUsername(null);
     } catch (err) {
@@ -187,17 +194,17 @@ export default function App() {
 
   if (checking) return <div className="boot" role="status">Carregando Sentinela…</div>;
   if (!username) return <Login demo={demo} trial={trial} create={create} theme={theme} toggleTheme={toggleTheme}
-    onSuccess={name => { setUsername(name); setCreate(false); if (create || demo || trial) navigate('setup'); }} />;
+    onSuccess={name => { setUsername(name); setCreate(false); if (create || (demo&&!panelDemo) || trial) navigate('setup'); }} />;
 
   const wizard = <Setup demo={trial ? false : demo} trial={trial}
     paused={trial || (!!devices.length && devices.every(d => !d.active))}
-    finish={() => { if (trial) { void logout(); } else { void reload(); navigate('cameras'); } }} />;
+    finish={() => { if (trial) { void logout(); } else { void reload(); navigate('home'); } }} />;
   return <div className="app-shell">
     <header className="topbar"><div className="bar-inner">
-      <Logo href={screenPaths[trial ? 'setup' : 'cameras']} onClick={event => follow(event, trial ? 'setup' : 'cameras')} />
+      <Logo href={screenPaths[trial ? 'setup' : 'home']} onClick={event => follow(event, trial ? 'setup' : 'home')} />
       {!trial && <nav className="connect-nav" aria-label="Painel">
         {navigation.map(([id, title, Icon]) => {
-          const current = screen === id || (id === 'settings' && screen === 'setup');
+          const current = screen === id || (id === 'settings' && (screen === 'setup'||screen==='cameras'));
           return <a key={id} href={screenPaths[id]} className={current ? 'active' : undefined}
             aria-current={current ? 'page' : undefined} onClick={event => follow(event, id)}>
             <Icon size={20} />{title}
@@ -214,30 +221,45 @@ export default function App() {
     </div></header>
 
     {trial && <div className="demo-bar">Teste com contas reais · Configuração isolada, sem gravação nem envio de vídeos.</div>}
-    {demo && <div className="demo-bar">Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.</div>}
+    {demo && <div className="demo-bar">{panelDemo?'Connect 3.5 · Câmeras e dados simulados':'Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.'}</div>}
     <div className="workspace">
       {logoutError && <p className="panel-error" role="alert">{logoutError}</p>}
       {!trial && error && <p className="panel-error" role="alert">{error}</p>}
-      {trial || screen === 'setup' ? wizard : screen === 'alerts' ? <Alerts /> : screen === 'settings' ?
+      {trial || screen === 'setup' ? wizard : screen === 'alerts' ? <Alerts devices={devices} demo={demo} open={(id,at)=>{chooseCamera(id);navigate(at===undefined?'live':'playback',at)}}/> : screen === 'settings' ?
         <main className="content compact settings">
-          <div className="title"><h1>Ajustes</h1></div>
-          <div className="settings-list">
-            <PasswordDialog />
-            <button className="row settings-row" type="button" onClick={() => navigate('setup')}>
-              <Settings size={20} /><span>Configurar câmeras e contas</span><ChevronRight size={18} />
-            </button>
-            <button className="row settings-row" type="button" disabled={signingOut} onClick={() => void logout()}>
-              <LogOut size={20} /><span>{signingOut ? 'Saindo…' : 'Sair'}</span><ChevronRight size={18} />
-            </button>
+          <div className="title"><h1>Ajustes</h1><p>Sentinela Connect 3.5 · {panelDemo?'Demonstração local':location.protocol==='https:'?'Acesso pela rede':'Acesso local'}</p></div>
+          <div className="preferences">
+            <section><h2>Monitoramento</h2><div className="settings-list">
+              <button className="row settings-row" onClick={()=>navigate('cameras')}>
+                <Cctv size={21}/><span><strong>Gerenciar câmeras</strong><small>{error?'Estado indisponível':devices.length?devices.filter(d=>d.recording).length+' de '+devices.length+' gravando':'Consultando câmeras…'}</small></span><ChevronRight size={18}/>
+              </button>
+              <button className="row settings-row" onClick={()=>navigate('alerts')}>
+                <Bell size={20}/><span><strong>Alertas e notificações</strong><small>Histórico, eventos e entrega pelo ntfy</small></span><ChevronRight size={18}/>
+              </button>
+              <button className="row settings-row" onClick={()=>navigate('setup')}>
+                <Settings size={20}/><span><strong>Configurar câmeras e contas</strong><small>Assistente de conexão e Google Drive</small></span><ChevronRight size={18}/>
+              </button>
+            </div></section>
+            <section><h2>Acesso e aparência</h2><div className="settings-list">
+              <button className="row settings-row" onClick={toggleTheme}>
+                {theme==='dark'?<Moon size={20}/>:<Sun size={20}/>}<span><strong>Tema {theme==='dark'?'escuro':'claro'}</strong><small>Usar tema {theme==='dark'?'claro':'escuro'} neste navegador</small></span><ChevronRight size={18}/>
+              </button>
+              <PasswordDialog demo={panelDemo}/>
+              <button className="row settings-row" disabled={signingOut} onClick={()=>void logout()}>
+                <LogOut size={20}/><span><strong>{signingOut?'Saindo…':'Sair'}</strong><small>Encerrar a sessão neste navegador</small></span><ChevronRight size={18}/>
+              </button>
+            </div></section>
           </div>
         </main> :
-        device ? <div key={device.id}>{screen==='cameras'?<Cameras all={devices} choose={chooseCamera} device={device} reload={reload} go={navigate}/>:screen==='playback'?<Playback device={device} devices={devices} choose={chooseCamera} go={navigate}/>:<Live device={device} devices={devices} choose={chooseCamera} go={navigate}/>}</div>
+        screen==='home'? <Dashboard devices={devices} stale={!!error} reload={reload}
+          open={(page,id)=>{if(id)chooseCamera(id);navigate(page)}}/> :
+        device ? <div key={screen==='cameras'?device.id:screen}>{screen==='cameras'?<Cameras stale={!!error} all={devices} choose={chooseCamera} device={device} reload={reload} go={navigate}/>:screen==='playback'?<Playback incidentAt={incidentAt} device={device} devices={devices} choose={chooseCamera} go={navigate}/>:<Live device={device} devices={devices} choose={chooseCamera} go={navigate}/>}</div>
           : !error && <div className="boot" role="status">Consultando câmeras…</div>}
     </div>
   </div>;
 }
 
-function PasswordDialog({ compact = false }: { compact?: boolean }) {
+function PasswordDialog({ compact = false,demo=false }: { compact?: boolean;demo?:boolean }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [message,setMessage]=useState('');
   const [saved,setSaved]=useState(false);
@@ -248,6 +270,7 @@ function PasswordDialog({ compact = false }: { compact?: boolean }) {
     const data=new FormData(form);
     const current=data.get('current'),next=data.get('next');
     if(next!==data.get('confirm'))return setMessage('As novas senhas não coincidem.');
+    if(demo){form.reset();setSaved(true);setMessage('Simulação concluída. A senha de demonstração continua a mesma.');return}
     setBusy(true);
     try{
       await api('/api/password',{method:'POST',body:JSON.stringify({current,next})});
@@ -257,11 +280,11 @@ function PasswordDialog({ compact = false }: { compact?: boolean }) {
   }
   return <><button className={compact ? 'icon-action' : 'row settings-row'} type="button" title={compact ? 'Alterar senha local' : undefined} aria-label={compact ? 'Alterar senha local' : undefined}
     onClick={() => { setMessage(''); setSaved(false); dialog.current?.showModal(); }}>
-    <KeyRound size={20} />{!compact && <><span>Alterar senha local</span><ChevronRight size={18} /></>}
+    <KeyRound size={20} />{!compact && <><span><strong>Alterar senha local</strong><small>Proteger o acesso ao painel</small></span><ChevronRight size={18} /></>}
     </button>
     <dialog ref={dialog} className="setup-pane password-dialog" aria-labelledby="pass-title" onClose={()=>dialog.current?.querySelector('form')?.reset()}>
       <form onSubmit={submit}><h2 id="pass-title">Alterar senha local</h2>
-        {!saved&&<><p>Escolha uma senha com pelo menos 10 caracteres. As outras sessões locais serão encerradas.</p>
+        {!saved&&<><p>{demo?'Use apenas dados fictícios. A senha não será alterada.':'Escolha uma senha com pelo menos 10 caracteres. As outras sessões deste acesso serão encerradas.'}</p>
         <label>Senha atual<input type="password" name="current" autoComplete="current-password" required/></label>
         <label>Nova senha<input type="password" name="next" autoComplete="new-password" minLength={10} maxLength={256} required/></label>
         <label>Confirmar nova senha<input type="password" name="confirm" autoComplete="new-password" minLength={10} maxLength={256} required/></label></>}

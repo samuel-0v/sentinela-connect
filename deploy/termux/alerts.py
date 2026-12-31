@@ -1,7 +1,10 @@
 """Observa gravações e recibos do Sentinela e entrega alertas pelo ntfy."""
 import argparse
 from datetime import datetime, timedelta, timezone
+import errno
 import fcntl
+import socket
+import struct
 import hashlib
 import json
 import os
@@ -14,7 +17,8 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-EVENTS = ('offline', 'recovery', 'drive', 'auth', 'storage', 'stuck', 'corrupt', 'daily')
+EVENTS = ('offline', 'recovery', 'drive', 'auth', 'storage', 'stuck', 'corrupt', 'daily', 'battery', 'nightBattery',
+          'heat', 'power', 'powerLoss', 'drain', 'gap')
 TOPIC = re.compile(r'sentinela-[a-f0-9]{48}\Z')
 CAMERA = re.compile(r'[a-z][a-z0-9_-]{0,31}\Z')
 STAMP = re.compile(r'\d{8}T\d{6}Z\Z')
@@ -63,10 +67,12 @@ def config(path):
     events = doc.get('events')
     report = doc.get('reportTime', '08:00')
     delay = doc.get('offlineMinutes')
+    night = doc.get('nightPercent')
     return {
         'enabled': doc.get('enabled') is True and isinstance(topic, str) and bool(TOPIC.fullmatch(topic)),
         'topic': topic if isinstance(topic, str) else '',
         'offlineMinutes': delay if type(delay) is int and 1 <= delay <= 60 else 2,
+        'nightPercent': night if type(night) is int and 20 <= night <= 100 else 50,
         'reminderMinutes': 60 if doc.get('reminderMinutes') == 60 else 0,
         'reportTime': report if isinstance(report, str) and re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', report) else '08:00',
         'events': {key: not isinstance(events, dict) or events.get(key) is not False for key in EVENTS},
@@ -308,6 +314,55 @@ def generic_camera(camera):
     return 'Câmera ' + suffix[1] if suffix else 'Câmera adicional'
 
 
+def wifi_connected():
+    """Android wlan0 link and IPv4 availability, without retaining addresses."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            interface = struct.pack('256s', b'wlan0')
+            flags = struct.unpack_from('H', fcntl.ioctl(sock, 0x8913, interface), 16)[0]
+            if not flags & 1 or not flags & 64:  # IFF_UP, IFF_RUNNING
+                return False
+            return any(fcntl.ioctl(sock, 0x8915, interface)[20:24])
+    except OSError as exc:
+        return False if exc.errno in (errno.ENODEV, errno.EADDRNOTAVAIL, errno.ENETDOWN) else None
+
+
+def battery_reading():
+    """Only return battery readings used by the panel. Never invoke a shell."""
+    try:
+        raw = subprocess.run(['termux-battery-status'], capture_output=True, timeout=4, check=True)
+        data = json.loads(raw.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    level, plug = data.get('percentage'), data.get('plugged')
+    if type(level) is not int or not 0 <= level <= 100 or not isinstance(plug, str):
+        return None
+    if plug != 'UNPLUGGED' and not plug.startswith('PLUGGED_'):
+        return None
+    temperature = data.get('temperature')
+    if type(temperature) not in (int, float) or not -40 <= temperature <= 100:
+        temperature = None
+    return level, plug != 'UNPLUGGED', temperature
+
+
+def discharge_rate(samples, now, level, plugged):
+    # Use only a continuous stretch off the charger. Keep at most three hours.
+    if plugged or (samples and (now - samples[-1][0] not in range(1, 301)
+                                or level > samples[-1][1])):
+        samples.clear()
+    if plugged:
+        return None
+    samples.append([now, level])
+    while now - samples[0][0] > 10800:
+        samples.pop(0)
+    seconds, drop = now - samples[0][0], samples[0][1] - level
+    if seconds >= 3600 and drop >= 3:
+        return round(drop * 3600 / seconds, 2)
+    return None
+
+
 class Monitor:
     def __init__(self, root, termux, sender=publish, connectivity=reachable):
         self.data = root / 'data'
@@ -320,6 +375,10 @@ class Monitor:
         self.queue = self.state.setdefault('queue', [])
         self.totals = self.state.setdefault('totals', {})
         self.termux = termux
+        self.history_file = self.directory / 'battery-history.json'
+        self.samples = read_json(self.history_file).get('samples', [])
+        if not isinstance(self.samples, list):
+            self.samples = []
         self.sender = sender
         self.connectivity = connectivity
 
@@ -392,6 +451,8 @@ class Monitor:
     def observe(self, camera, folder, now):
         memory = self.cameras.setdefault(camera, {})
         service = recorder_state(self.data, camera, self.termux)
+        if service != 'on':
+            memory.pop('gapStart', None)
         events = list(log_events(self.data, camera, memory, self.termux, now))
         for at, message in events:
             if at > now + 15:
@@ -401,6 +462,13 @@ class Monitor:
                 memory['segment'] = at
                 if closed:
                     memory['lastClosed'] = closed[1]
+                    start = stamp(closed[1])
+                    if service == 'on' and now - 86400 <= start <= now and start >= memory.get('onSince', now):
+                        prior = memory.get('gapStart', 0)
+                        if start > prior:
+                            memory['gapStart'] = start
+                            if prior and start - prior > 70:
+                                self.record_gap(camera, prior + 60, start, now)
             if at < self.state.get('since', now) or at < now - 86400:
                 continue
             day = datetime.fromtimestamp(at, REPORT_ZONE).date().isoformat()
@@ -496,6 +564,179 @@ class Monitor:
             counts['outages'] = counts.get('outages', 0) + 1
         memory['wasOffline'] = offline
 
+    def record_gap(self, camera, start, end, now):
+        # Segment names contain UTC start times, not exact frame boundaries.
+        seconds = int(end - start)
+        duration = f'{seconds // 60} min {seconds % 60} s' if seconds >= 60 else f'{seconds} s'
+        message = f'Possível lacuna de {duration} entre os arquivos de gravação.'
+        self.incident(camera, 'gap', 'gap', True, start, message, notify=False)
+        self.incident(camera, 'gap', 'gap', False, end, '', notify=False)
+        if now - end <= 180 and f'{camera}/offline' not in self.open:
+            self.enqueue('gap', f'{generic_camera(camera)} • {message} Início em {local_time(start)}.')
+
+    def observe_wifi(self, now):
+        wifi = wifi_connected()
+        if wifi is True:
+            if self.state.get('wifi') is False:
+                if self.queue:
+                    self.state.update(retryAt=0, retryDelay=0)
+                if 'unpluggedAt' in self.state:
+                    # Refresh charger state before retrying an old warning.
+                    self.state.pop('batteryAttempt', None)
+            self.state['wifiSeen'] = now
+        elif wifi is False and self.state.get('wifi') is True:
+            if 0 <= now - self.state.get('wifiSeen', 0) <= 90:
+                self.state['wifiLost'] = now
+        self.state['wifi'] = wifi
+
+    def supply(self, now, level, plugged, changed):
+        state = self.state
+        wifi = state.get('wifi')
+        if changed and not plugged:
+            state['unpluggedAt'] = now
+            state.pop('outageEvidence', None)
+            self.queue[:] = [a for a in self.queue if a['event'] != 'power']
+            self.enqueue('power', f'Sentinela • Carregador desconectado. Bateria em {level}%. {local_time(now)}.')
+        start = state.get('unpluggedAt')
+        if plugged:
+            current = self.open.get('/powerLoss')
+            if current or changed or start is not None:
+                self.queue[:] = [a for a in self.queue if a['event'] != 'power' and
+                                 not (a['event'] == 'powerLoss' and not a.get('summary'))]
+                if current and self.settings['events']['powerLoss']:
+                    begin = datetime.fromisoformat(current['startedAt']).timestamp()
+                    minutes = max(0, int((now-begin)/60))
+                    text = (f"Sentinela • {current['message']} Início em {local_time(begin)}. "
+                            f'Carregador reconectado em {local_time(now)}. Duração aproximada de {minutes} min.')
+                    if self.settings['enabled']:
+                        self.enqueue('powerLoss', text, 4)
+                        summary = self.queue.pop()
+                        summary['summary'] = True
+                        self.queue.insert(0, summary)
+                else:
+                    interval = f' Fora da tomada desde {local_time(start)}.' if start is not None else ''
+                    self.enqueue('power', f'Sentinela • Carregador conectado em {local_time(now)}.{interval} Bateria em {level}%.')
+            self.incident('', 'powerLoss', 'powerLoss', False, now, '')
+            state.pop('unpluggedAt', None)
+            state.pop('outageEvidence', None)
+            return
+        if start is None or now < start:
+            return
+        # Compare the local recording clocks, independent of the configurable offline delay.
+        active = [m.get('segment', 0) for m in self.cameras.values()
+                  if m.get('wasOn') and m.get('observed') == now and m.get('onSince', now) <= start]
+        stopped = [t for t in active if start-150 <= t <= start+90 and now-t >= 120]
+        lost = state.get('wifiLost')
+        if (wifi is False and lost is not None and abs(lost-start) <= 120 and
+                len(stopped) >= 2 and max(stopped)-min(stopped) <= 120):
+            state['outageEvidence'] = True
+        if now-start < 300 or '/powerLoss' in self.open:
+            return
+        if state.get('outageEvidence'):
+            message = 'Provável queda de energia. O Wi-Fi caiu e duas câmeras pararam de gravar.'
+        elif wifi is True and len(active) >= 2 and all(0 <= now-t < 120 for t in active):
+            message = 'Wi-Fi e gravações ativos. Verifique o cabo ou o carregador.'
+        else:
+            message = 'Possível falta de energia. Não há dados suficientes para confirmar a causa.'
+        self.incident('', 'powerLoss', 'powerLoss', True, now, message, started=start, notify=False)
+        if self.settings['events']['powerLoss']:
+            self.queue[:] = [a for a in self.queue if a['event'] != 'power']
+            self.enqueue('powerLoss', f'Sentinela • {message} Sem alimentação desde {local_time(start)}.', 4)
+
+    def power_events(self, now, level, plugged, temperature):
+        previous = self.state.get('battery')
+        continuous = previous and 0 < now - previous['at'] <= 180
+        if not continuous:
+            self.state.pop('hotSince', None)
+        self.supply(now, level, plugged, continuous and previous['plugged'] != plugged)
+
+        if temperature is None or temperature < 45:
+            self.state.pop('hotSince', None)
+        elif now - self.state.setdefault('hotSince', now) >= 60:
+            self.incident('', 'heat', 'heat', True, now,
+                          f'Bateria a {temperature:g} °C. Verifique a ventilação do aparelho.')
+        if temperature is not None and temperature <= 42:
+            self.incident('', 'heat', 'heat', False, now, '')
+
+        # A charging limit can leave the phone at 80% for hours. Only flag a measured loss.
+        trend = self.state.setdefault('pluggedTrend', [])
+        if not plugged or not continuous or not previous['plugged']:
+            trend.clear()
+        if plugged:
+            trend.append([now, level])
+            while trend and now - trend[0][0] > 900:
+                trend.pop(0)
+        if not plugged or (trend and level >= min(v for _, v in trend) + 2):
+            self.incident('', 'drain', 'drain', False, now, '')
+            if plugged:
+                trend[:] = [[now, level]]
+        elif trend and now - trend[0][0] >= 600:
+            drop = trend[0][1] - level
+            if drop >= 3:
+                self.incident('', 'drain', 'drain', True, now,
+                              f'Perda de {drop} pontos de carga mesmo na tomada. Verifique o carregador e o cabo.')
+            elif drop <= 0:
+                self.incident('', 'drain', 'drain', False, now, '')
+        self.queue[:] = [a for a in self.queue if a['event'] not in ('drain', 'heat')
+                         or '/' + a['event'] in self.open]
+
+    def log_charge(self, now, level, plugged, temperature):
+        self.samples = [s for s in self.samples[-1440:] if isinstance(s, list) and len(s) == 4
+                        and type(s[0]) is int and now - 86400 < s[0] < now]
+        self.samples.append([int(now), level, plugged, temperature])
+        try:
+            write_json(self.history_file, {'samples': self.samples})
+        except OSError:
+            pass  # A history write failure must not interrupt alarm delivery.
+
+    def battery(self, now):
+        local = datetime.fromtimestamp(now, REPORT_ZONE)
+        today = local.date().isoformat()
+        night_due = local.hour == 21 and self.state.get('nightCheck') != today
+        last = self.state.get('batteryAttempt', 0)
+        if 0 <= now - last < 60 and not (night_due and datetime.fromtimestamp(last, REPORT_ZONE).hour != 21):
+            return
+        self.state['batteryAttempt'] = now
+        reading = battery_reading()
+        if reading is None:
+            self.state.pop('battery', None)
+            self.queue[:] = [a for a in self.queue if a['event'] not in
+                             ('battery', 'nightBattery', 'heat', 'drain')]
+            return
+        level, plugged, temperature = reading
+        self.power_events(now, level, plugged, temperature)
+        self.log_charge(now, level, plugged, temperature)
+        rate = discharge_rate(self.state.setdefault('dischargeSamples', []), int(now), level, plugged)
+        self.state['battery'] = {'percent': level, 'plugged': plugged, 'at': int(now), 'rate': rate, 'temperature': temperature}
+        # Keep one warning per severity, even across monitor restarts.
+        severity = 0 if plugged or level > 20 else 2 if level <= 10 else 1
+        previous = self.state.get('batterySeverity', 0)
+        if plugged or level >= 25:
+            previous = 0
+        if not severity or severity > previous:
+            self.queue[:] = [a for a in self.queue if a['event'] != 'battery']
+        if plugged or local.hour != 21:
+            self.queue[:] = [a for a in self.queue if a['event'] != 'nightBattery']
+        label = 'crítica' if severity == 2 else 'baixa'
+        message = f'Bateria {label} em {level}%. Conecte o carregador.'
+        self.incident('', 'battery', 'battery', bool(severity), now, message, notify=False)
+        if severity:
+            self.open['/battery']['message'] = message
+        urgent = severity > previous and self.settings['events']['battery']
+        if urgent:
+            self.enqueue('battery', 'Sentinela • ' + message, 5 if severity == 2 else 4)
+            if self.settings['enabled']:
+                self.queue.insert(0, self.queue.pop())
+        self.state['batterySeverity'] = max(previous, severity) if self.settings['enabled'] and self.settings['events']['battery'] else 0
+        if night_due:
+            self.state['nightCheck'] = today
+            hours = 10 - local.minute / 60 - local.second / 3600
+            risk = rate is not None and level - hours * rate < 10
+            if not plugged and not urgent and (level < self.settings['nightPercent'] or risk):
+                reason = ('O consumo recente indica menos de 10% de reserva até as 7h.'
+                          if risk else f"Abaixo do limite de {self.settings['nightPercent']}% para a noite.")
+                self.enqueue('nightBattery', f'Sentinela • Bateria em {level}%. {reason} Conecte o carregador.', 4)
+
     def daily(self, now, free):
         local = datetime.fromtimestamp(now, REPORT_ZONE)
         today = local.date().isoformat()
@@ -521,7 +762,7 @@ class Monitor:
     def deliver(self, now):
         if not self.settings['enabled'] or not self.queue or now < self.state.get('retryAt', 0):
             return
-        while self.queue and not self.settings['events'][self.queue[0]['event']]:
+        while self.queue and not self.settings['events'].get(self.queue[0]['event'], False):
             self.queue.pop(0)
         if not self.queue:
             return
@@ -529,7 +770,9 @@ class Monitor:
         try:
             self.sender(self.settings['topic'], alert['text'], alert['priority'])
         except (OSError, ValueError, TimeoutError) as error:
-            delay = min(900, max(30, self.state.get('retryDelay', 0) * 2))
+            # Router association can precede restoration of internet access.
+            limit = 60 if any(a['event']=='powerLoss' for a in self.queue) else 900
+            delay = min(limit, max(30, self.state.get('retryDelay', 0) * 2))
             self.state.update(retryAt=now + delay, retryDelay=delay,
                               lastError=f'ntfy respondeu HTTP {error.code}.' if isinstance(error, HTTPError)
                               else 'Falha temporária ao enviar ao ntfy.')
@@ -567,6 +810,9 @@ class Monitor:
                         self.incident(camera, 'stuck', 'stuck', False, now, '')
         free = shutil.disk_usage(self.data).free
         self.incident('', 'storage', 'storage', free < STORAGE_LIMIT, now, 'Espaço livre no celular abaixo de 10 GiB.')
+        if self.termux:
+            self.observe_wifi(now)
+            self.battery(now)
         self.daily(now, free)
         del self.history[:-100]
         for day in sorted(self.totals)[:-3]:
@@ -576,6 +822,7 @@ class Monitor:
         write_json(self.directory / 'state.json', self.state)
         incidents = sorted([*self.open.values(), *self.history], key=lambda i: i['startedAt'], reverse=True)
         write_json(self.directory / 'status.json', {
+            'battery': self.state.get('battery') if self.termux else None,
             'updatedAt': iso(now), 'pending': len(self.queue), 'lastError': self.state.get('lastError', ''),
             'incidents': [{**incident, 'camera': names.get(incident['camera'], generic_camera(incident['camera']))
                            if incident['camera'] else ''} for incident in incidents[:100]],

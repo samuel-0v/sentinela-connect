@@ -32,6 +32,7 @@ async def record(folder, continuous=False, stream=False):
         camera = next((d for d in session.devices if d.device_id == device_id), None)
         if camera is None or not camera.online:
             raise RuntimeError("Câmera indisponível no Yoosee")
+        ptz_task = None
         call = IotCall(session, camera.device_id)
         try:
             await asyncio.wait_for(call.open(), 45)
@@ -39,6 +40,12 @@ async def record(folder, continuous=False, stream=False):
             if not relay or not ipaddress.ip_address(addr[0]).is_global:
                 raise RuntimeError("Rota externa indisponível")
             print("Conectada por relay público", file=sys.stderr, flush=True)
+            if stream and os.getenv("SENTINELA_CAMERA") == "camera2" and (root.parent/"ptz-local/enabled.json").exists():
+                try:
+                    from yoosee_ptz import supervise
+                    ptz_task = asyncio.create_task(supervise(session,call,root.parent,IotCall,VideoUnit))
+                except ImportError:
+                    print("Canal PTZ indisponível",file=sys.stderr)
             async def packets():
                 first = None
                 async for item in call.units():
@@ -74,6 +81,9 @@ async def record(folder, continuous=False, stream=False):
             if proc.returncode:
                 raise RuntimeError("Falha do FFmpeg")
         finally:
+            if ptz_task is not None:
+                ptz_task.cancel()
+                await asyncio.gather(ptz_task, return_exceptions=True)
             await call.close()
     finally:
         session.close()

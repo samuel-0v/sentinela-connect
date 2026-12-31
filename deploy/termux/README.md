@@ -130,3 +130,103 @@ for aproveitável, o alerta de corrupção permanece aberto para revisão.
 O déficit é a diferença entre 600 segundos e a soma das durações válidas,
 limitada a zero no mínimo. Lacunas de conexão, sobreposições e diferenças
 no relógio da câmera podem afetar essa estimativa.
+
+### Atualização incremental do painel e dos alertas 3.5
+
+No notebook, execute na raiz do Connect com as dependências instaladas.
+
+```sh
+bash deploy/termux/package-panel.sh
+node --import tsx scripts/test-panel-package.ts
+```
+
+O pacote em `data/sentinela-panel-3.5.0.tar.gz` contém somente `dist/`,
+`src/server.js` e `alerts.py`. A verificação usa uma pasta temporária, a demonstração
+em loopback e as dependências do notebook. O arquivo SHA-256 ao lado do
+pacote permite conferir a transferência. Esses comandos não instalam nada.
+
+Antes da atualização, confira a versão do Node, os módulos já instalados,
+os arquivos auxiliares Python, o go2rtc e o comando do serviço web no aparelho.
+O pacote pressupõe uma instalação funcional com `node src/server.js`.
+Verifique o checksum, extraia em uma pasta separada e valide com
+`node --check`. Confirme qual caminho o serviço de alertas usa para `alerts.py`.
+Guarde uma cópia privada do servidor, da interface, do monitor e do estado
+anterior de alertas. Substitua apenas o código desses três componentes e
+reinicie somente os serviços web e alerts.
+O ao vivo pode desconectar durante a troca. Preserve `data/`, os serviços
+dos gravadores e as contas existentes. Confira o acesso, a continuidade
+dos minutos gravados e a reprodução. Em caso de falha, restaure os três
+componentes anteriores e reinicie somente web e alerts. Antes de voltar ao
+monitor antigo, verifique se há avisos de bateria pendentes na fila, pois ele
+não reconhece esses eventos.
+
+### Bateria do gravador
+
+O monitor usa o comando `termux-battery-status` do pacote `termux-api`.
+Confira se o complemento [Termux:API](https://github.com/termux/termux-api)
+é compatível com a assinatura do Termux instalado. Valide o comando antes
+da ativação. Se a leitura falhar, o painel indica **Sem leitura**. Nunca
+interpreta um sensor indisponível como bateria vazia.
+
+Em **Alertas → Preferências**, a entrega pelo ntfy deve estar habilitada.
+Os avisos de bateria baixa e da noite têm controles independentes. Fora
+da tomada, os níveis de 20% e 10% geram um aviso por faixa. Conectar a
+alimentação ou alcançar 25% rearma o aviso. A primeira leitura válida
+entre 21h e 21h59 de Brasília determina o aviso da noite. O limite inicial
+é 50%, ajustável de 20% a 100%. Caso um alerta de bateria baixa seja
+emitido na mesma leitura, ele tem prioridade e evita uma segunda mensagem.
+
+Após uma hora fora da tomada e queda de pelo menos três pontos percentuais,
+o monitor usa até três horas contínuas de consumo para estimar a carga às
+7h. Uma projeção inferior a 10% também gera o aviso noturno. Uma recarga,
+um aumento de carga ou uma lacuna superior a cinco minutos reinicia a amostra.
+É uma estimativa sensível a mudanças no uso das câmeras e da rede.
+
+### Histórico e novos eventos da versão 3.5
+
+O monitor salva leituras por até 24 horas em `data/alerts/battery-history.json`.
+O painel mostra a queda líquida em pontos percentuais nos períodos observados
+fora da tomada. Não soma intervalos sem amostras por mais de seis minutos.
+A autonomia usa a taxa recente até 0% e depende do uso futuro. O aviso das
+21h continua considerando uma reserva de 10%. Não há preenchimento retroativo.
+
+Cada opção pode ser desligada em **Alertas → Preferências**. Em configurações
+antigas, os novos eventos seguem ligados por padrão e respeitam a chave geral
+de entrega pelo ntfy.
+
+- A temperatura de 45 °C ou mais por um minuto abre um alerta, encerrado
+  quando a leitura volta a 42 °C ou menos. São limites definidos no aplicativo.
+- A troca de alimentação gera um aviso. Após cinco minutos fora da tomada,
+  o monitor compara a perda de alimentação com o estado do Wi-Fi e a
+  produção de novos arquivos das câmeras. Veja os critérios abaixo.
+- Uma queda de pelo menos três pontos de carga na tomada em uma janela
+  de 10 a 15 minutos sinaliza descarga. Uma carga estável não dispara o aviso.
+- Após fechar um novo segmento, o monitor compara seu horário inicial com
+  o do arquivo anterior. Mais de 70 segundos entre inícios sugere uma lacuna
+  após o minuto previsto. O histórico mostra o intervalo estimado. Pausas
+  observadas reiniciam a comparação. Um aviso de desconexão já aberto evita
+  um segundo envio sobre a mesma interrupção. A análise usa os registros
+  do gravador, sem decodificar vídeos ou verificar se cada quadro existe.
+
+Sem internet, a entrega depende da recuperação da conexão. Um gravador
+desligado não consegue emitir alertas por conta própria.
+
+
+### Alimentação e Wi-Fi sem chip
+
+O monitor consulta o estado local da interface Wi-Fi e a presença de IPv4.
+Guarda apenas o estado e os horários, sem nome ou endereço da rede.
+Quando o gravador perde alimentação e o Wi-Fi cai em até dois minutos
+antes ou depois, a interrupção de duas câmeras ativas na mesma janela
+reforça a hipótese de falta de energia. O monitor espera pelo menos dois
+minutos sem segmentos e ignora câmeras pausadas. Se Wi-Fi e gravações
+seguirem ativos, o alerta recomenda conferir o cabo ou o carregador.
+Quando faltam sinais, a causa fica indeterminada.
+
+Sem internet, a fila persiste no aparelho. Ao detectar a volta da alimentação,
+o monitor substitui o aviso de interrupção ainda pendente por um resumo
+com início, retorno e duração aproximada. Interrupções menores que cinco
+minutos usam apenas o aviso de troca do carregador, se habilitado. A volta
+do Wi-Fi antecipa uma tentativa de entrega. O ntfy depende da internet
+para receber mensagens. O tempo sem alimentação pode diferir da duração
+da falta de energia ou da indisponibilidade da rede.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
-const eventNames = ['offline', 'recovery', 'drive', 'auth', 'storage', 'stuck', 'corrupt', 'daily'] as const;
+const eventNames = ['offline', 'recovery', 'drive', 'auth', 'storage', 'stuck', 'corrupt', 'daily', 'battery', 'nightBattery', 'heat', 'power', 'powerLoss', 'drain', 'gap'] as const;
 const topicPattern = /^sentinela-[a-f0-9]{48}$/;
 const cooldownMs = 30_000;
 
@@ -13,6 +13,7 @@ type AlertConfig = {
   offlineMinutes: number;
   reminderMinutes: 0 | 60;
   reportTime: string;
+  nightPercent: number;
   events: Record<(typeof eventNames)[number], boolean>;
 };
 
@@ -43,16 +44,19 @@ function saveConfig(directory: string, config: AlertConfig) {
 
 function validateConfig(value: unknown, topic: string): AlertConfig | undefined {
   const { enabled, topic: requestedTopic, offlineMinutes, reminderMinutes, reportTime, events } = object(value);
-  const settings = object(events);
+  const settings = {...object(events)};
+  const {nightPercent=50}=object(value);
+  for(const key of ['battery','nightBattery','heat','power','powerLoss','drain','gap'])if(!(key in settings))settings[key]=true;
   if (typeof enabled !== 'boolean' || requestedTopic !== topic || !topicPattern.test(topic) ||
       typeof offlineMinutes !== 'number' || !Number.isInteger(offlineMinutes) ||
       offlineMinutes < 1 || offlineMinutes > 60 ||
       (reminderMinutes !== 0 && reminderMinutes !== 60) ||
       typeof reportTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reportTime) ||
+      typeof nightPercent!=='number'||!Number.isInteger(nightPercent)||nightPercent<20||nightPercent>100||
       !eventNames.every(name => typeof settings[name] === 'boolean')) return undefined;
 
   return {
-    enabled, topic, offlineMinutes, reminderMinutes, reportTime,
+    enabled, topic, offlineMinutes, reminderMinutes, reportTime, nightPercent,
     events: Object.fromEntries(eventNames.map(name => [name, settings[name]])) as AlertConfig['events'],
   };
 }
@@ -71,7 +75,7 @@ function loadConfig(directory: string): AlertConfig {
     topic: 'sentinela-' + randomBytes(24).toString('hex'),
     offlineMinutes: 2,
     reminderMinutes: 0,
-    reportTime: '08:00',
+    reportTime: '08:00',nightPercent:50,
     events: Object.fromEntries(eventNames.map(name => [name, true])) as AlertConfig['events'],
   };
   saveConfig(directory, config);

@@ -34,6 +34,9 @@ class AlertsTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.mode = 'on'
+        sensor = patch.object(alerts,'battery_reading',return_value=None)
+        sensor.start()
+        self.addCleanup(sensor.stop)
         patcher = patch.object(alerts.shutil, 'disk_usage', lambda _: type('Disk', (), {'free': 20 * 1024**3})())
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -286,6 +289,229 @@ class AlertsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             alerts.finish_isolation(self.cam, item)
         self.assertEqual(bad.read_bytes(), b'new video')
+
+    def test_gap_excludes_clock_jitter_pauses_and_replays(self):
+        self.tick()
+        def close(delta):
+            start = datetime.fromtimestamp(self.now + delta - 60, timezone.utc)
+            self.event(self.now + delta, 'Segmento fechado: ' + start.strftime('%Y%m%dT%H%M%SZ'))
+            self.tick(delta)
+        close(60)
+        close(61)
+        close(59)
+        close(120)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.mon.history[-1]['type'], 'gap')
+        self.assertIn('1 min 0 s', self.sent[-1][1])
+        self.mode = 'paused'
+        self.tick(15)
+        self.mode = 'on'
+        self.tick(180)
+        close(60)
+        self.assertEqual(len(self.sent), 1)
+
+
+class BatteryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.at = int(datetime(2026, 12, 30, 21, tzinfo=alerts.REPORT_ZONE).timestamp())
+        self.sent = []
+        self.doc = {'enabled': True, 'topic': 'sentinela-' + 'a' * 48}
+        self.start()
+
+    def start(self):
+        self.mon = alerts.Monitor(self.root, True, lambda _, text, priority: self.sent.append(text))
+
+    def tick(self, delta, value, plugged=False, temperature=33):
+        (self.mon.directory/'config.json').write_text(json.dumps(self.doc))
+        with patch.object(alerts, 'battery_reading', return_value=None if value is None else (value, plugged, temperature)), \
+             patch.object(alerts.shutil, 'disk_usage', return_value=type('Disk', (), {'free': 20 * 1024**3})()):
+            self.mon.tick(self.at + delta)
+
+    def test_android_format(self):
+        for data, expected in [({'percentage': 41, 'plugged': 'UNPLUGGED'}, (41, False, None)),
+                               ({'percentage': 99, 'plugged': 'PLUGGED_USB'}, (99, True, None)),
+                               ({'percentage': 101, 'plugged': 'UNPLUGGED'}, None),
+                               ({'percentage': 50}, None), ([], None)]:
+            with patch.object(alerts.subprocess,'run', return_value=type('Result',(),{'stdout':json.dumps(data)})()):
+                self.assertEqual(alerts.battery_reading(), expected)
+        with patch.object(alerts.subprocess,'run', side_effect=FileNotFoundError):
+            self.assertIsNone(alerts.battery_reading())
+
+    def test_night_once_across_restart(self):
+        self.tick(-15, 49)
+        self.assertFalse(self.sent)
+        self.tick(0, 49)
+        self.start()
+        self.tick(60, 48)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('49%',self.sent[0])
+        self.tick(86400, 50)
+        self.assertEqual(len(self.sent), 1)
+        self.doc['nightPercent']=65
+        self.tick(172800, 62)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_estimate(self):
+        for i in range(61):
+            self.tick((i-60)*60, 67-i//10)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('7h',self.sent[0])
+        self.assertEqual(self.mon.state['battery']['rate'],6)
+        self.tick(60, 62, True)
+        self.assertIsNone(self.mon.state['battery']['rate'])
+
+    def test_plugged_or_missing(self):
+        self.doc['events'] = {'power': False}
+        self.tick(0, 9, True)
+        self.tick(60, 55)
+        self.tick(86400, None)
+        self.assertFalse(self.sent)
+        self.tick(86460, 47)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_low_critical_and_recharge(self):
+        self.doc['events'] = {'power': False}
+        for i,level in enumerate([20,19,11,10,9,9]):
+            self.tick(i*60,level)
+        self.assertEqual(len(self.sent),2)
+        self.tick(360,10,True)
+        self.assertNotIn('/battery',self.mon.open)
+        self.tick(420,19)
+        self.assertEqual(len(self.sent),3)
+
+    def test_disabled(self):
+        self.doc['events']={'battery':False,'nightBattery':False}
+        self.tick(0,8)
+        self.assertFalse(self.sent)
+        self.assertIn('/battery',self.mon.open)
+
+    def test_pending_cancelled_when_plugged(self):
+        self.doc['events'] = {'power': False}
+        self.mon.sender=lambda *_: (_ for _ in ()).throw(OSError())
+        self.tick(0, 40)
+        self.assertEqual(len(self.mon.queue),1)
+        self.tick(60, 40, True)
+        self.assertFalse(self.mon.queue)
+
+    def test_loss_reconnect_and_restart(self):
+        self.tick(0, 80, True)
+        self.tick(60, 80)
+        self.assertIn('desconectado', self.sent[0])
+        self.start()
+        for i in range(2, 6):
+            self.tick(i*60, 80)
+        self.assertEqual(len(self.sent), 1)
+        self.tick(360, 79)
+        self.assertIn('Possível falta', self.sent[-1])
+        self.tick(420, 79, True)
+        self.assertIn('conectado', self.sent[-1])
+        self.assertNotIn('/powerLoss', self.mon.open)
+        self.assertEqual(len(self.sent), 3)
+
+    def supply_tick(self, delta, plugged, wifi, segments, online=True):
+        now = self.at + delta
+        for i, segment in enumerate(segments):
+            self.mon.cameras[str(i)] = dict(wasOn=segment is not None, observed=now,
+                                            onSince=self.at-3600, segment=self.at+(segment or 0))
+        def send(_, message, priority):
+            if not online:
+                raise OSError('offline')
+            self.sent.append(message)
+        self.mon.sender = send
+        with patch.object(alerts, 'wifi_connected', return_value=wifi):
+            self.tick(delta, 80, plugged)
+
+    def test_offline_power_summary_survives_restart(self):
+        self.supply_tick(0, True, True, [0,-15])
+        for t in range(60,361,60):
+            self.supply_tick(t, False, False, [0,-15], False)
+        self.assertIn('Provável queda', self.mon.open['/powerLoss']['message'])
+        self.assertEqual(self.mon.open['/powerLoss']['startedAt'],alerts.iso(self.at+60))
+        self.assertFalse(self.sent)
+        self.supply_tick(420, True, False, [0,-15], False)
+        self.assertEqual(len(self.mon.queue),1)
+        self.assertTrue(self.mon.queue[0]['summary'])
+        self.start()
+        self.supply_tick(435, True, True, [420,421], False)
+        self.supply_tick(510, True, True, [500,501])
+        self.supply_tick(570, True, True, [560,561])
+        self.assertEqual(len(self.sent),1)
+        for text in ['Provável queda', '21:01', '21:07', '6 min']:
+            self.assertIn(text, self.sent[0])
+        self.assertFalse(self.mon.queue)
+        self.assertEqual(self.mon.history[-1]['endedAt'],alerts.iso(self.at+420))
+
+    def test_power_cable_only_with_healthy_recordings(self):
+        self.supply_tick(0, True, True, [0,-15])
+        for t in range(60,361,60):
+            self.supply_tick(t, False, True, [t,t-15])
+        self.assertIn('Verifique o cabo',self.sent[-1])
+        self.assertNotIn('queda de energia',self.sent[-1])
+
+    def test_wifi_loss_only_does_not_trigger_power_alert(self):
+        self.supply_tick(0, True, True, [0,-15])
+        for t in range(60,421,60):
+            self.supply_tick(t, True, False, [0,-15])
+        self.assertFalse(self.sent)
+        self.assertFalse(self.mon.open)
+
+    def test_paused_camera_not_counted(self):
+        self.supply_tick(0, True, True, [0,None])
+        for t in range(60,361,60):
+            self.supply_tick(t, False, False, [0,None])
+        self.assertIn('Possível falta',self.sent[-1])
+
+    def test_short_interruption_offline(self):
+        self.supply_tick(0, True, True, [0,-15])
+        self.supply_tick(60, False, False, [0,-15], False)
+        self.supply_tick(120, True, True, [120,120])
+        self.assertFalse(self.mon.open)
+        self.assertEqual(len(self.sent),1)
+        self.assertIn('21:01',self.sent[0])
+        self.assertIn('21:02',self.sent[0])
+
+    def test_no_notifications_when_power_events_disabled(self):
+        self.doc['events']={'powerLoss':False,'power':False}
+        self.supply_tick(0, True, True, [0,-15])
+        for t in range(60,361,60):
+            self.supply_tick(t, False, False, [0,-15])
+        self.supply_tick(420,True,True,[420,405])
+        self.assertFalse(self.sent)
+        self.assertIn('Provável queda',self.mon.history[-1]['message'])
+
+    def test_heat_rearm(self):
+        for i,temp in enumerate([45, 44, 45, 46, 44, 46, 42, 45, 45]):
+            self.tick(i*60, 80, True, temp)
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(all('°C' in m for m in self.sent))
+
+    def test_charging_limit_and_drain(self):
+        for i in range(16):
+            self.tick(i*60, 80, True)
+        self.assertFalse(self.sent)
+        for i in range(1, 13):
+            self.tick((15+i)*60, 80-i//3, True)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('/drain', self.mon.open)
+        self.tick(28*60, 79, True)
+        self.assertNotIn('/drain', self.mon.open)
+
+    def test_rolling_history_and_no_outage_after_stale_reading(self):
+        self.tick(0, 80, True)
+        self.start()
+        self.tick(86401, 75)
+        self.tick(87000, 74)
+        samples = json.loads(self.mon.history_file.read_text())['samples']
+        self.assertEqual(len(samples), 2)
+        self.assertFalse(self.sent)
+
+    def test_temperature_sensor(self):
+        data = {'percentage':80,'plugged':'PLUGGED_AC','temperature':33.2,'status':'NOT_CHARGING'}
+        with patch.object(alerts.subprocess,'run',return_value=type('Result',(),{'stdout':json.dumps(data)})()):
+            self.assertEqual(alerts.battery_reading(),(80,True,33.2))
 
 if __name__ == '__main__':
     unittest.main()

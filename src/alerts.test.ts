@@ -76,3 +76,22 @@ test('falha de publicação não inclui o tópico na resposta', async t => {
   assert.equal(response.statusCode, 502);
   assert.doesNotMatch(response.body, /detalhe privado|sentinela-/i);
 });
+
+test('preferências antigas recebem alertas de bateria sem trocar o tópico',async t=>{
+  const {server,directory}=fixture(t);
+  const {config}= (await server.inject({url:'/api/alerts'})).json();
+  for(const name of ['battery','nightBattery','heat','power','powerLoss','drain','gap'])delete config.events[name];
+  delete config.nightPercent;
+  fs.writeFileSync(path.join(directory,'alerts','config.json'),JSON.stringify(config));
+  const updated=(await server.inject({url:'/api/alerts'})).json().config;
+  assert.equal(updated.topic,config.topic);
+  assert.equal(updated.nightPercent,50);
+  for(const name of ['battery','nightBattery','heat','power','powerLoss','drain','gap'])assert.equal(updated.events[name],true);
+  updated.events.powerLoss=false;
+  for(const nightPercent of [19,101,50.3,'50']){
+    assert.equal((await server.inject({method:'PUT',url:'/api/alerts',headers,payload:{...updated,nightPercent}})).statusCode,400);
+  }
+  const response=await server.inject({method:'PUT',url:'/api/alerts',headers,payload:{...updated,nightPercent:65}});
+  assert.equal(response.json().config.nightPercent,65);
+  assert.equal(response.json().config.events.powerLoss,false);
+});

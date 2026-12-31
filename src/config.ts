@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const demo = process.argv.includes('--demo');
+export const panelDemo = demo && process.argv.includes('--panel-demo');
 export const trial = process.argv.includes('--trial');
 if (trial && demo) throw Error('Escolha um único ambiente');
-export const cookieName = trial ? 'connect_trial' : demo ? 'connect_simulation' : 'casa_session';
-export const dataDir = trial ? path.join(root,'data','trial') : demo ? path.join(root,'data','simulation') : path.join(root,'data');
+export const cookieName = trial ? 'connect_trial' : panelDemo ? 'connect_panel_demo' : demo ? 'connect_simulation' : 'casa_session';
+export const dataDir = trial ? path.join(root,'data','trial') : panelDemo ? path.join(root,'data','panel-demo') : demo ? path.join(root,'data','simulation') : path.join(root,'data');
 export function validCameraKey(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value);
 }

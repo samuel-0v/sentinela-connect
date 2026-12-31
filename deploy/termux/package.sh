@@ -7,7 +7,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out/src" "$out/data/yoosee-test/yoosee_cloud/gwell"
 cp -r dist package.json package-lock.json "$out/"
-cp src/yoosee.py src/discover.py "$out/src/"
+cp src/yoosee.py src/yoosee_ptz.py src/discover.py "$out/src/"
 cp deploy/termux/sd_session.py "$out/data/yoosee-test/"
 cloud=data/yoosee-test/yoosee_cloud
 cp "$cloud"/{const.py,login.py,cloud_devices.py,app_keys.json} "$out/$cloud/"

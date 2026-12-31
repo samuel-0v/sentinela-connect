@@ -119,7 +119,26 @@ export async function uploadBundle(file: string, start: string, end: string, cli
   return info;
 }
 
-export async function listDay(day: string, selected = camera): Promise<BundleInfo[]> {
+export async function recordingDays(selected:string){
+  const days=new Set<string>();
+  const filter=selected==='sala'?"key='camera_version' and value='2'":
+    "key='source_camera' and value='"+cameraKey(selected)+"'";
+  let pageToken:string|undefined;
+  do{
+    const response=await api().files.list({q:"trashed = false and 'me' in owners and appProperties has { "+filter+" }",
+      fields:'nextPageToken,files(appProperties,shared,ownedByMe)',pageSize:1000,pageToken});
+    for(const file of response.data.files||[]){
+      const p=file.appProperties;
+      if(!file.ownedByMe||file.shared||p?.camera_version!=='2'||(p.source_camera||'sala')!==selected)continue;
+      const t=Date.parse(p.camera_bundle_start||p['bundle_'+selected]);
+      if(Number.isFinite(t)&&Date.parse(p.camera_bundle_end)>t)days.add(localDay(new Date(t)));
+    }
+    pageToken=response.data.nextPageToken||undefined;
+  }while(pageToken);
+  return [...days];
+}
+
+export async function listDay(day: string, selected = camera, privateOnly=false): Promise<BundleInfo[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Data inválida');
   const q = selected !== 'sala'
     ? `appProperties has { key='source_camera' and value='${cameraKey(selected)}' } and trashed = false`
@@ -127,8 +146,9 @@ export async function listDay(day: string, selected = camera): Promise<BundleInf
   const files: BundleInfo[] = [];
   let pageToken: string | undefined;
   do {
-    const response = await api().files.list({ q, fields: 'nextPageToken,files(id,name,size,description,appProperties)', pageSize: 1000, pageToken });
+    const response = await api().files.list({ q, fields: 'nextPageToken,files(id,name,size,description,appProperties,shared,ownedByMe)', pageSize: 1000, pageToken });
     for (const item of response.data.files || []) {
+      if(privateOnly&&(!item.ownedByMe||item.shared))continue;
       if (item.appProperties?.camera_version !== '2' || (item.appProperties.source_camera || 'sala') !== selected) continue;
       const parsed = parseBundle(item);
       if (parsed.start && localDay(new Date(parsed.start)) === day) files.push(parsed);
@@ -140,8 +160,8 @@ export async function listDay(day: string, selected = camera): Promise<BundleInf
 
 export async function getBundle(id: string): Promise<BundleInfo> {
   if (!/^[\w-]+$/.test(id)) throw new Error('ID inválido');
-  const item = (await api().files.get({ fileId: id, fields: 'id,name,size,parents,description,appProperties' })).data;
-  if (item.appProperties?.camera_version !== '2' || !parseBundle(item).start) throw new Error('Arquivo fora da plataforma');
+  const item = (await api().files.get({ fileId: id, fields: 'id,name,size,parents,description,appProperties,ownedByMe,shared,trashed' })).data;
+  if (!item.ownedByMe || item.shared || item.trashed || item.appProperties?.camera_version !== '2' || !parseBundle(item).start) throw new Error('Arquivo fora da plataforma');
   return parseBundle(item);
 }
 

@@ -374,6 +374,8 @@ export async function runRecorder() {
   } finally { clearInterval(uploadTimer); clearInterval(capacityTimer); }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+// The panel-only build imports the reader without the recorder entry point.
+declare const PANEL_ONLY: boolean;
+if (typeof PANEL_ONLY === "undefined" && process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   runRecorder().then(() => process.exit(0)).catch(error => { console.error(error); process.exit(1); });
 }

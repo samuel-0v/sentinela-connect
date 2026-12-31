@@ -1,0 +1,20 @@
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:light;--bg:#f7faf9;--ink:#102832;--soft:#38535b;--line:#d2e0df;--raised:#fff;--accent:#00766c;--tint:#d8f4ed;--bar:#168f83;--action:#006d63;--onAction:#fff}
+:root.dark{color-scheme:dark;--bg:#091822;--ink:#f3fbfd;--soft:#acc3cc;--line:#2d4450;--raised:#102632;--accent:#67e2cd;--tint:#143e40;--bar:#5fcfbd;--action:#66e7cd;--onAction:#062a2a}
+html{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+body,h1,h2,h3,p{margin:0}
+body{min-height:100svh;display:flex;flex-direction:column}
+a,button,select,input{font:inherit;color:inherit;touch-action:manipulation}
+button,a,select,input[type=date]{min-height:44px}
+button,a{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer}
+button,select,input{border:0;background:transparent;border-radius:10px;min-width:0}
+button{padding:0 12px;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+button:hover:not(:disabled),a:hover{color:var(--accent)}
+button:active,.action:active{transform:scale(.98)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button, .action{transition:background .16s,transform .16s,color .16s}
+button svg,.action svg,small svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.icon{width:44px;padding:0}
+.icon:hover{background:var(--tint)}

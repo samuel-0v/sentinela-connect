@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type Hls from 'hls.js';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Cctv, ChevronDown, ChevronRight, CircleCheck, CirclePlay, Cloud, CloudCheck, CloudUpload, HardDrive, Play, Radio, SkipBack, SkipForward, Square } from 'lucide-react';
-import { connectRtc } from './liveRtc';
+import { Cctv, ChevronDown, ChevronRight, CircleCheck, CirclePlay, Cloud, CloudCheck, CloudUpload, HardDrive, Play, Radio, SkipBack, SkipForward, Square } from 'lucide-react';
 import type { Device } from './Cameras';
 import { api } from './api';
 
@@ -146,11 +144,11 @@ function Timeline({items, current, position, day, source, onSelect}: {
   </section>;
 }
 
-export function Playback(view:ViewProps) {
+export function Compatibility(view:ViewProps & {initialSource:Source;initialDay?:string;initialTime?:number}) {
   const camera=view.device.id;
 
-  const [source, setSource] = useState<Source>('drive');
-  const [day, setDay] = useState(today());
+  const [source, setSource] = useState<Source>(view.initialSource);
+  const [day, setDay] = useState(view.initialDay||today());
   const [items, setItems] = useState<Item[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState('Selecione um horário na linha do tempo.');
@@ -215,6 +213,14 @@ export function Playback(view:ViewProps) {
     }
   }, [items,camera]);
 
+  const initialTime=useRef(view.initialTime);
+  useEffect(()=>{
+    const t=initialTime.current;
+    if(!items.length||t==null)return;
+    initialTime.current=undefined;
+    const match=items.find(item=>Date.parse(item.start)<=t&&t<Date.parse(item.end));
+    if(match)void prepare(match,(t-Date.parse(match.start))/1000);
+  },[items,prepare]);
   function jump(delta: number) {
     const index = items.findIndex(x => x.key === selected);
     const next = items[Math.max(0, Math.min(items.length - 1, index + delta))];
@@ -267,114 +273,5 @@ export function Playback(view:ViewProps) {
         } else void prepare(item,seconds);
       }}/>
     {ready&&!failed&&message&&<p className="view-message" role="status">{message}</p>}
-  </Viewer>;
-}
-
-export function Live(view:ViewProps) {
-  const camera=view.device.id;
-  const [active, setActive] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [quality, setQuality] = useState<'sub' | 'main'>('sub');
-  const [message, setMessage] = useState('Aguardando início da transmissão ao vivo.');
-  const session = useRef<string | null>(null);
-  const player = useRef<HTMLVideoElement>(null);
-  const hls = useRef<Hls | null>(null);
-  const connection=useRef<AbortController|null>(null);
-  const stop = useCallback(() => {
-    connection.current?.abort(); connection.current=null;
-    hls.current?.destroy(); hls.current = null;
-    player.current?.pause(); if (player.current) { player.current.removeAttribute('src'); player.current.load(); }
-    if (session.current) { void fetch(`/api/live/${session.current}`, { method: 'DELETE', keepalive: true }); session.current = null; }
-    setActive(false); setMessage('Transmissão desligada.');
-  }, []);
-  useEffect(() => () => { connection.current?.abort(); hls.current?.destroy(); if (session.current) void fetch(`/api/live/${session.current}`, { method: 'DELETE', keepalive: true }); }, []);
-  async function start(hlsOnly=false) {
-    const control=new AbortController();
-    connection.current=control;
-    setStarting(true); setMessage(hlsOnly?'WebRTC interrompido. Conectando por HLS…':'Conectando à câmera…');
-    try {
-      const video = player.current!;
-      const playLive = async (protocol:string) => {
-        if (control.signal.aborted) return;
-        setActive(true);
-        video.muted = false;
-        try {
-          await video.play();
-          setMessage('Ao vivo · '+protocol);
-        } catch {
-          video.muted = true;
-          try {
-            await video.play();
-            setMessage(protocol+' · Use o controle de volume para ativar o som.');
-          } catch { setMessage('Toque em reproduzir para iniciar.'); }
-        }
-      };
-      if(!hlsOnly && (!view.device.sharedLive || view.device.sharedLive.rtc) && typeof RTCPeerConnection!=='undefined'){
-        try{
-          await connectRtc(video,camera,quality,control.signal,()=>{
-            if(control.signal.aborted)return;
-            stop();
-            if(view.device.sharedLive)void start(true);
-            else setMessage('Conexão WebRTC interrompida. Inicie novamente.');
-          });
-          await playLive('WebRTC');return;
-        }catch{
-          if(control.signal.aborted)return;
-          setMessage('WebRTC indisponível. Conectando por HLS…');
-        }
-      }
-      const result = await api<{ id: string; playlist: string }>('/api/live/start', { method: 'POST', body: JSON.stringify({ quality,camera }) });
-      if (control.signal.aborted || !player.current) {void fetch('/api/live/'+result.id,{method:'DELETE'});return;}
-      session.current = result.id;
-      // Shared HLS can arrive in bursts from a remote keyframe group.
-      const shared = Boolean(view.device.sharedLive);
-      let available = false;
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if(session.current!==result.id)return;
-        const response = await fetch(result.playlist, { credentials: 'same-origin' });
-        if (response.ok && ((await response.text()).match(/#EXTINF/g)?.length ?? 0) >= (shared ? 4 : 1)) { available = true; break; }
-        await new Promise(resolve => setTimeout(resolve, 500));
-      }
-      if (!available) throw new Error('A câmera não iniciou o vídeo ao vivo');
-      const { default: Hls } = await import('hls.js');
-      if (control.signal.aborted) return;
-      if (Hls.isSupported()) {
-        const instance = new Hls({ lowLatencyMode: !shared, liveSyncDurationCount: shared ? 4 : 2 });
-        hls.current = instance; instance.loadSource(result.playlist); instance.attachMedia(video);
-        instance.on(Hls.Events.MANIFEST_PARSED, () => { void playLive('HLS'); });
-        instance.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) setMessage('Falha no vídeo ao vivo. Pare e tente novamente.'); });
-      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = result.playlist; await playLive('HLS');
-      } else throw new Error('Este navegador não suporta HLS');
-    } catch (error) { if(!control.signal.aborted){stop(); setMessage(error instanceof Error ? error.message : 'Falha ao iniciar');} }
-    finally { if(!connection.current || connection.current===control)setStarting(false); }
-  }
-  async function move(direction: string) {
-    try { await api('/api/ptz', { method: 'POST', body: JSON.stringify({ direction }) }); setMessage(`Câmera movida: ${direction}`); }
-    catch { setMessage('Não foi possível mover a câmera.'); }
-  }
-  return <Viewer view={view} live filters={<span className={'view-record '+(view.device.recording?'rec':'')}>
-    {view.device.recording?'Gravando':view.device.active?'Conectando':'Gravação pausada'}</span>}>
-    <div className="view-screen">
-      <video ref={player} playsInline controls={active}/>
-      {!active?<div className="view-empty"><Cctv size={40} strokeWidth={1.5}/>
-        <span>Visualização desligada</span>
-        <button disabled={starting||!!session.current} onClick={()=>void start()}><Play size={16}/>{starting?'Conectando…':'Iniciar ao vivo'}</button>
-      </div>:<span className="view-stamp">Ao vivo</span>}
-    </div>
-    <div className="view-live">
-      <button onClick={stop} disabled={!active&&!starting&&!session.current}><Square size={15}/>Encerrar ao vivo</button>
-      <label>Qualidade<select value={quality} disabled={active||starting||!!session.current} onChange={e=>setQuality(e.target.value as 'sub'|'main')}>
-        <option value="sub">Leve · 360p</option><option value="main">Alta · 540p</option></select></label>
-      {camera==='sala'&&<div className="view-ptz"><span>Movimento</span>
-        <button onClick={()=>void move('up')} aria-label="Mover para cima"><ArrowUp size={20}/></button>
-        <button onClick={()=>void move('down')} aria-label="Mover para baixo"><ArrowDown size={20}/></button>
-        <button onClick={()=>void move('left')} aria-label="Mover para esquerda"><ArrowLeft size={20}/></button>
-        <button onClick={()=>void move('right')} aria-label="Mover para direita"><ArrowRight size={20}/></button>
-      </div>}
-    </div>
-    <p className="view-message" role="status">{message}</p>
-    {view.device.sharedLive && <p className="view-message">Transmissão compartilhada · {view.device.sharedLive.viewers} espectadores · {view.device.sharedLive.encoders} conversões</p>}
-    {active&&view.device.recording&&<p className="view-message">Encerrar a visualização mantém a gravação ativa.</p>}
   </Viewer>;
 }

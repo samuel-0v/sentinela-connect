@@ -173,3 +173,96 @@ o monitor depende de informações dos gravadores que podem estar indisponíveis
 No Termux, use `sv status "$HOME/sentinela-connect/data/services/alerts"`.
 Os testes usam uma entrega simulada e dados temporários. Para executá-los,
 rode `python3 -B deploy/termux/test_alerts.py` e `npm test`.
+
+### Demonstração do painel 3.0
+
+Após `npm run build`, execute `npm run demo:panel` e abra
+[127.0.0.1:8767](http://127.0.0.1:8767/). A conta inicial de demonstração usa
+`admin` como usuário e senha. Não insira credenciais reais. A simulação tem
+diretório e sessão próprios em relação ao assistente de configuração.
+Os dados de armazenamento, memória e gravação são fictícios. O controle dos
+gravadores permanece bloqueado e os vídeos não passam pelo Drive.
+
+Para as prévias, coloque apenas material fictício em
+`data/panel-demo/fixtures/` com os nomes `patio.webp`, `entardecer.webp` e
+`demonstracao.mp4`. As duas câmeras de teste usam o mesmo clipe de exemplo.
+Essa pasta é local e fica fora do Git.
+
+Em operação normal, a página inicial consulta os estados das câmeras a cada
+dez segundos. As prévias vêm de segmentos locais recentes com pelo menos dez
+segundos sem escrita. O servidor processa uma câmera de cada vez e reaproveita
+a imagem por um minuto. A prévia mostra a hora de início do segmento em Brasília.
+O tempo de atividade exibido corresponde ao processo do painel.
+
+### Ao vivo no painel 3.1
+
+Em **Ao vivo**, escolha a qualidade e toque em **Iniciar ao vivo**.
+A grade abre até duas câmeras, lado a lado no notebook e empilhadas no
+celular em pé. Toque em uma imagem para ampliá-la com a outra em miniatura.
+No modo PiP, toque na miniatura para trocar a principal e na imagem maior
+para voltar à grade. A troca mantém as duas conexões abertas. O modo **Uma**
+libera a segunda conexão. O som começa desligado e acompanha a seleção.
+
+Use **Mover** na câmera principal quando houver suporte a movimento. Na
+demonstração, o movimento é simulado no navegador e a segunda câmera usa o
+mesmo clipe em preto e branco. Encerrar a exibição não para a gravação.
+
+### Gravações no painel 3.2
+
+Em **Gravações**, selecione **Drive** ou **Última hora**. O player lê o MKV
+original por partes, usando a sessão do Connect. A última hora mostra arquivos
+locais com pelo menos dez segundos sem escrita. Se a hora atravessar a
+meia-noite, use **Ontem** para ver a parte anterior.
+
+Use **Ir** ou arraste a linha do tempo para buscar um horário. As ações permitem
+salvar uma foto, marcar um horário, recortar ou baixar o original. O recorte
+no navegador aceita até 30 minutos em até quatro blocos do Drive ou 31 arquivos
+locais. O início pode voltar ao quadro-chave anterior. Favoritos e posições
+salvas ficam no navegador e são apagados ao sair da conta. Se o navegador
+não reproduzir o original, escolha **Usar player de compatibilidade**.
+
+Na demonstração local, coloque também dois exemplos fictícios em
+`data/panel-demo/fixtures/`, um `minute.mkv` de 60 segundos e um `drive.mkv`
+de dez minutos. O painel repete esses arquivos para simular os horários
+sem acessar o Drive ou as câmeras.
+
+### Alertas no painel 3.3
+
+Em **Alertas**, o histórico prioriza incidentes em andamento. Filtre por
+estado e câmera. Quando o nome identifica uma única câmera, **Ao vivo**
+abre a câmera selecionada e **Gravação** procura o início do incidente.
+O painel consulta a última hora local para incidentes recentes e o Drive
+para os anteriores, quando configurado. A existência de um alerta não
+garante que haja vídeo naquele segundo, especialmente em uma desconexão.
+
+O painel consulta o monitor a cada 15 segundos e sinaliza dados desatualizados.
+**Preferências** reúne a entrega pelo ntfy, os horários e os tipos de evento.
+Na demonstração os eventos são fictícios, as mudanças só valem enquanto
+a tela está aberta e o teste de entrega não envia mensagens.
+
+### Ajustes e câmeras no painel 3.4
+
+Em **Ajustes**, abra **Gerenciar câmeras**. Selecione a câmera para ver o modo
+de conexão, a atividade e os envios. Alterar o modo, reconectar, mudar o
+início automático e interromper a gravação exigem confirmação. A ação
+**Pausar todas** fica no fim da página. Se a consulta das câmeras falhar,
+os controles de alteração ficam desativados até a próxima atualização.
+
+Em `npm run demo:panel` as ações de câmera ficam em memória até reiniciar
+a demonstração. A senha de demonstração é fixa. Use apenas dados fictícios.
+Para preparar o pacote incremental, consulte [Termux](deploy/termux/README.md).
+
+### Bateria na versão 3.4.1
+
+O painel inicial mostra a bateria do gravador Android, a alimentação, o
+horário da leitura e o consumo estimado. Em **Alertas → Preferências**,
+configure o limite das 21h e os avisos de bateria baixa. Consulte os
+[requisitos e critérios no Termux](deploy/termux/README.md#bateria-do-gravador).
+
+### Painel local 3.5
+
+No início do painel, toque no gráfico para consultar a carga ou a temperatura
+das últimas 24 horas. A seção do gravador mostra o consumo fora da tomada e
+a autonomia estimada. Em **Alertas → Preferências**, selecione os avisos de
+energia, temperatura e lacunas nas gravações. Consulte os [critérios do
+monitor](deploy/termux/README.md#histórico-e-novos-eventos-da-versão-35).

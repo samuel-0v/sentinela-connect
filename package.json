@@ -1,6 +1,6 @@
 {
   "name": "sentinela-connect",
-  "version": "2.0.0",
+  "version": "3.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,7 @@
     "authorize": "tsx src/authorize.ts",
     "build": "tsc --noEmit && vite build",
     "start": "tsx src/server.ts",
+    "demo:panel": "node --import tsx src/server.ts --demo --panel-demo",
     "demo": "node --import tsx src/server.ts --demo",
     "trial": "node --import tsx src/server.ts --trial",
     "test": "tsx --test src/*.test.ts"

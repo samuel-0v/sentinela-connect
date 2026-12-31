@@ -1,5 +1,10 @@
+import {playerRoutes,playerConfigured,ptzStatus} from './player-ptz.js';
+import {ptzTarget} from './ptz.js';
+import {archiveRoutes} from './archive.js';
+import {originalRoute} from './original.js';
 import {sharedEnabled} from './shared-live.js';
 import {serveLan,lanAddress} from './lan.js';
+import {recentFrame,systemSummary} from './dashboard.js';
 import {demoApi,demoComplete} from './demo.js';
 import { clearSetup, setupRoutes } from './setup.js';
 import { profiles, profile, overview, control, pauseRecorders } from './panel.js';
@@ -9,7 +14,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { initDemo,changePassword,firstRun, createAdmin, checkLogin, loginUsername, sessionCookie, validSession } from './auth.js';
-import { trial,cookieName,demo,cameraHost, dataDir, localDay, root, setupDirs } from './config.js';
+import { trial,cookieName,demo,panelDemo,cameraHost, dataDir, localDay, root, setupDirs } from './config.js';
 import { alertsRoutes } from './alerts.js';
 import { listDay } from './drive.js';
 import {touchRtc} from "./rtc.js";
@@ -36,11 +41,14 @@ server.addHook('onRequest', async (request, reply) => {
     return reply.code(403).send({ error: 'Origem não permitida' });
   }
   reply.header('Referrer-Policy','no-referrer').header('X-Content-Type-Options','nosniff');
+  reply.header('X-Frame-Options','SAMEORIGIN').header('Content-Security-Policy',"frame-ancestors 'self'; object-src 'none'; base-uri 'self'");
+  if(request.url.startsWith('/api/'))reply.header('Cache-Control','private, no-store');
   if(request.protocol==='https' && (firstRun() || request.url.startsWith('/setup/google') || request.url.startsWith('/api/setup/google'))){
     return reply.code(403).send({error:'Configure o acesso inicial e autorize o Google no próprio celular.'});
   }
-  if (!request.url.startsWith('/api/') || request.url === '/api/login' || request.url === '/api/health') return;
+  if (!request.routeOptions.url?.startsWith('/api/') || request.url === '/api/login' || request.url === '/api/health') return;
   if (!validSession(request.cookies[cookieName],request.protocol==='https')) return reply.code(401).send({ error: 'Faça login' });
+  if(panelDemo&&request.routeOptions.url==='/api/password')return reply.code(403).send({error:'Senha fixa na demonstração.'});
   if(trial){
     const route=request.url.split('?')[0];
     if(route==='/api/cameras' && request.method==='GET'){
@@ -52,13 +60,17 @@ server.addHook('onRequest', async (request, reply) => {
 
 });
 if(demo)server.addHook('preHandler',async(request,reply)=>{
-  if(request.url.startsWith('/api/') && !['/api/me','/api/logout','/api/password','/api/health','/api/login'].includes(request.url))
+  if(request.routeOptions.url?.startsWith('/api/') && !['/api/me','/api/logout','/api/password','/api/health','/api/login'].includes(request.url))
     return demoApi(request,reply);
 });
 
+function targetFor(id:string,state:Awaited<ReturnType<typeof overview>>){
+  return ptzTarget(id,state,profile(id).config,cameraHost,playerConfigured(dataDir));
+}
+if(!demo && !trial)playerRoutes(server,dataDir,async id=>profiles().includes(id)?targetFor(id,await overview(id)):null);
 if(!demo)setupRoutes(server,port);
 if (!demo && !trial) alertsRoutes(server, dataDir, path.join(root, 'dist', 'index.html'));
-server.get('/api/health', async () => ({ ok: true,demo,trial,firstRun:firstRun() }));
+server.get('/api/health', async () => ({ ok: true,demo,panelDemo,trial,firstRun:firstRun() }));
 server.post<{ Body: { username?: string; password?: string; create?: boolean } }>('/api/login', async (request, reply) => {
   const ip = request.ip;
   const state = attempts.get(ip) || { count: 0, reset: Date.now() + 60000 };
@@ -94,13 +106,27 @@ server.post('/api/logout', async (_request, reply) => {
   return { ok: true };
 });
 server.get('/api/me', async request => ({ username: loginUsername(request.protocol==='https'), needsSetup: trial || (demo?!demoComplete():!fs.existsSync(path.join(root,'data','source.json'))) }));
+server.get('/api/dashboard', async (_request,reply)=>{
+  reply.header('Cache-Control','private, no-store');
+  return systemSummary(dataDir);
+});
+server.get<{Params:{id:string}}>('/api/dashboard/:id/frame',async (request,reply)=>{
+  reply.header('Cache-Control','private, no-store');
+  const id=request.params.id;
+  if(!profiles().includes(id))return reply.code(404).send();
+  const frame=await recentFrame(path.join(profile(id).dir,'minutes'));
+  if(!frame)return reply.code(204).send();
+  return reply.type('image/jpeg').header('X-Frame-Time',String(frame.at)).send(frame.image);
+});
 server.get('/api/status', async () => ({ local: localStatus(), cameraHost: profile().config.host || cameraHost, driveConfigured: fs.existsSync(path.join(root, 'data', 'google-token.json')) }));
 
 server.get('/api/cameras', async (_request, reply) => {
   reply.header('Cache-Control','no-store');
-  return Promise.all(profiles().map(async id=>({
-    ...await overview(id), sharedLive:sharedEnabled ? {...sharedHls.stats(id),rtc:sharedHls.rtcEnabled(id)} : undefined
-  })));
+  return Promise.all(profiles().map(async id=>{
+    const state=await overview(id);
+    return {...state,...await ptzStatus(dataDir,id,targetFor(id,state)),
+      sharedLive:sharedEnabled ? {...sharedHls.stats(id),rtc:sharedHls.rtcEnabled(id)} : undefined};
+  }));
 });
 server.post<{Params:{id:string};Body:{action:string;mode?:string;name?:string}}>('/api/cameras/:id', async (request,reply) => {
   if (!request.headers.origin || !request.headers['content-type']?.startsWith('application/json'))
@@ -112,7 +138,10 @@ server.post<{Params:{id:string};Body:{action:string;mode?:string;name?:string}}>
   } catch {return reply.code(400).send({error:'Não foi possível aplicar a alteração. Confira a configuração e o serviço da câmera.'});}
 });
 
-type PlaybackItem = { key: string; source: 'local' | 'drive'; id: string; index: number; start: string; end: string; size?: number };
+if(!demo && !trial)originalRoute(server);
+if(!trial)archiveRoutes(server);
+if(panelDemo)server.get('/api/media/original/:id.mkv',async(_req,reply)=>reply.code(404).send());
+type PlaybackItem = { key: string; source: 'local' | 'drive'; id: string; index: number; offset?: number; start: string; end: string; size?: number };
 server.get<{ Querystring: { day?: string; source?: string; camera?: string } }>('/api/playback', async (request, reply) => {
   const selected = request.query.camera || 'sala';
   if (!profiles().includes(selected)) return reply.code(400).send({error:'Câmera inválida'});
@@ -127,7 +156,7 @@ server.get<{ Querystring: { day?: string; source?: string; camera?: string } }>(
   } else {
     const bundles = await listDay(day,selected);
     items = bundles.flatMap(bundle => bundle.clips.map((clip, index) => ({ key: `${bundle.id}:${index}`, source: 'drive' as const,
-      id: bundle.id, index, start: clip.start, end: new Date(Date.parse(clip.start) + clip.duration * 1000).toISOString(), size: bundle.size })));
+      id: bundle.id, index, offset: clip.offset, start: clip.start, end: new Date(Date.parse(clip.start) + clip.duration * 1000).toISOString(), size: bundle.size })));
   }
   return { day, source, items: items.sort((a, b) => a.start.localeCompare(b.start)) };
 });
@@ -151,7 +180,7 @@ server.get<{ Params: { source: string; id: string; index: string } }>('/api/medi
   if (!fs.existsSync(file)) return reply.code(404).send();
   const size = fs.statSync(file).size;
   const range = request.headers.range;
-  reply.header('Content-Type', 'video/mp4').header('Accept-Ranges', 'bytes').header('Cache-Control', 'private, max-age=3600');
+  reply.header('Content-Type', 'video/mp4').header('Accept-Ranges', 'bytes').header('Cache-Control', 'private, no-store');
   if (range) {
     const match = /^bytes=(\d+)-(\d*)$/.exec(range);
     if (!match) return reply.code(416).send();
@@ -191,22 +220,12 @@ server.get<{ Params: { id: string; name: string } }>('/api/live/:id/:name', asyn
   return reply.send(fs.createReadStream(file));
 });
 
-server.post<{ Body: { direction?: string } }>('/api/ptz', async (request, reply) => {
-  const host = profile().config.host || cameraHost;
-  if (!host) return reply.code(409).send({error:'Configure o IP local da câmera'});
-  const vectors: Record<string, [number, number]> = { left: [-0.2, 0], right: [0.2, 0], up: [0, 0.2], down: [0, -0.2] };
-  const vector = vectors[request.body?.direction || ''];
-  if (!vector) return reply.code(400).send({ error: 'Direção inválida' });
-  const soap = `<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:t="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><s:Body><t:ContinuousMove><t:ProfileToken>IPCProfilesToken0</t:ProfileToken><t:Velocity><tt:PanTilt x="${vector[0]}" y="${vector[1]}"/></t:Velocity><t:Timeout>PT0.4S</t:Timeout></t:ContinuousMove></s:Body></s:Envelope>`;
-  try {
-    const response = await fetch(`http://${host}:5000/onvif/ptz_service`, { method: 'POST',
-      headers: { 'Content-Type': 'application/soap+xml; charset=utf-8' }, body: soap, signal: AbortSignal.timeout(5000) });
-    const text = await response.text();
-    return reply.code(response.ok && text.includes('ContinuousMoveResponse') ? 200 : 502).send({ ok: response.ok && text.includes('ContinuousMoveResponse') });
-  } catch { return reply.code(502).send({ error: 'Câmera indisponível' }); }
-});
-
 server.get('/', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
+if(panelDemo){
+  server.get('/notifications',async (_request,reply)=>reply.type('text/html').send(fs.createReadStream(path.join(root,'dist','index.html'))));
+  server.get('/api/alerts',async()=>({}));
+  server.get('/api/demo-video',async()=>({}));
+}
 server.get('/live', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
 server.get('/setup', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
 server.get('/cameras', async (_request, reply) => reply.type('text/html').send(fs.createReadStream(path.join(root, 'dist', 'index.html'))));
