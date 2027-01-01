@@ -142,15 +142,50 @@ export default function App() {
     try { localStorage.setItem('sentinela-connect-theme', next); } catch { /* Use the preference for this visit. */ }
   }
 
+  const pendingRefresh=useRef<AbortController|null>(null);
+  const nextRefresh=useRef(10000);
   const reload=useCallback(async()=>{
+    pendingRefresh.current?.abort();
+    const controller=new AbortController();
+    pendingRefresh.current=controller;
+    const timeout=setTimeout(()=>controller.abort(),8000);
+    nextRefresh.current=10000;
     try{
-      const r=await fetch('/api/cameras');
+      const r=await fetch('/api/cameras',{signal:controller.signal});
+      if(pendingRefresh.current!==controller)return;
       if(r.status===401){setUsername(null);setDevices([]);return;}
       if(!r.ok)throw Error();
-      setDevices(await r.json());setError('');
-    }catch{setError('Falha ao atualizar as câmeras. Tentando novamente em 10 segundos.');}
+      const rows:Device[]=await r.json();
+      if(pendingRefresh.current!==controller)return;
+      for(const d of rows){
+        if(!d.active||d.recording||!d.connection?.retryAt||!d.observedAt)continue;
+        const left=d.connection.retryAt-d.observedAt;
+        if(left>0)nextRefresh.current=Math.min(nextRefresh.current,Math.max(2000,left+500));
+      }
+      setDevices(rows);setError('');
+    }catch{
+      if(pendingRefresh.current===controller)setError('Falha ao atualizar as câmeras. Tentando novamente em 10 segundos.');
+    }finally{
+      clearTimeout(timeout);
+      if(pendingRefresh.current===controller)pendingRefresh.current=null;
+    }
   },[]);
-  useEffect(()=>{if(!username)return;void reload();const t=setInterval(reload,10000);return ()=>clearInterval(t);},[username,reload]);
+  useEffect(()=>{
+    if(!username)return;
+    let active=true;
+    let timer:ReturnType<typeof setTimeout>;
+    async function poll(){
+      if(!pendingRefresh.current)await reload();
+      if(active)timer=setTimeout(poll,nextRefresh.current);
+    }
+    void poll();
+    return ()=>{
+      active=false;
+      clearTimeout(timer);
+      pendingRefresh.current?.abort();
+      pendingRefresh.current=null;
+    };
+  },[username,reload]);
   useEffect(()=>{const update=()=>{setIncidentAt(undefined);setScreen(route())};window.addEventListener('popstate',update);return ()=>window.removeEventListener('popstate',update);},[]);
   useEffect(() => {
     const controller = new AbortController();
@@ -248,14 +283,14 @@ export default function App() {
     </div></header>
 
     {trial && <div className="demo-bar">Teste com contas reais · Configuração isolada, sem gravação nem envio de vídeos.</div>}
-    {demo && <div className="demo-bar">{panelDemo?'Connect 3.7.5 · Câmeras e dados simulados':'Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.'}</div>}
+    {demo && <div className="demo-bar">{panelDemo?'Connect 3.8.0 · Câmeras e dados simulados':'Simulação · Use apenas dados fictícios. Câmeras e Drive reais estão desconectados.'}</div>}
     <div className="workspace">
       {!trial && <UpdateNotice/>}
       {logoutError && <p className="panel-error" role="alert">{logoutError}</p>}
       {!trial && error && <p className="panel-error" role="alert">{error}</p>}
       {trial || screen === 'setup' ? wizard : screen === 'alerts' ? <Alerts devices={devices} demo={demo} open={(id,at)=>{chooseCamera(id);navigate(at===undefined?'live':'playback',at)}}/> : screen === 'settings' ?
         <main className="content compact settings">
-          <div className="title"><h1>Ajustes</h1><p>Sentinela Connect 3.7.5 · {panelDemo?'Demonstração local':location.protocol==='https:'?'Acesso pela rede':'Acesso local'}</p></div>
+          <div className="title"><h1>Ajustes</h1><p>Sentinela Connect 3.8.0 · {panelDemo?'Demonstração local':location.protocol==='https:'?'Acesso pela rede':'Acesso local'}</p></div>
           <div className="preferences">
             <section><h2>Monitoramento</h2><div className="settings-list">
               <button className="row settings-row" onClick={()=>navigate('cameras')}>

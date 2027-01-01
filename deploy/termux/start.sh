@@ -4,6 +4,11 @@ umask 077
 ROOT=${SENTINELA_DIR:-$HOME/sentinela-connect}
 cd "$ROOT"
 export SENTINELA_TERMUX=1 PORT=${PORT:-8765}
+if [ -f deploy/termux/install-guard.sh ]; then
+  SENTINELA_DIR="$ROOT" sh deploy/termux/install-guard.sh
+elif [ -f install-guard.sh ]; then
+  sh install-guard.sh
+fi
 if [ -f deploy/termux/install-alerts.sh ]; then
   SENTINELA_DIR="$ROOT" sh deploy/termux/install-alerts.sh
 else

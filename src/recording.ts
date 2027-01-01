@@ -1,3 +1,4 @@
+import {Connection,diagnostic,progressArgs,watchProgress} from './connection.js';
 import {sharedEnabled, publishFeed, teeOutput, watchRecorderErrors} from './shared-live.js';
 import { camera, primary, Selection, settings } from './sources.js';
 import { rtspFromProfile } from './rtsp.js';
@@ -221,14 +222,14 @@ let stopping = false;
 let recordingOnly = false;
 let endSource: (() => void) | undefined;
 
-export function startCapture(selection: Selection): Promise<boolean> {
+export function startCapture(selection: Selection, connection?:Connection): Promise<boolean> {
   const distribute = sharedEnabled && !recordingOnly;
   recordingOnly = false;
   const remote = selection.source === 'yoosee';
   const cfg = settings();
   const input = remote ? ['-i', 'pipe:0'] : [...rtspInput, '-i', rtspUrl()];
   const output = path.join(minuteDir, '%Y%m%dT%H%M%SZ.mkv');
-  const args = ['-hide_banner', '-loglevel', 'error', ...input,
+  const args = ['-hide_banner', '-loglevel', 'error', ...progressArgs, ...input,
     '-map', '0:v:0', '-c:v', 'copy',
     ...(remote ? cameraAudio : sharedEnabled
       ? [...rtspAudio, '-bsf:v', monotonicVideo]
@@ -238,9 +239,12 @@ export function startCapture(selection: Selection): Promise<boolean> {
     '-strftime', '1', '-segment_format', 'matroska', '-n', output])];
   return new Promise((resolve, reject) => {
     const env = { ...process.env, TZ: 'UTC' };
-    const child = spawn('ffmpeg', args, { stdio: ['pipe','pipe','pipe','pipe'], env,
+    const child = spawn('ffmpeg', args, { stdio: ['pipe','pipe','pipe','pipe','pipe'], env,
       cwd: distribute ? minuteDir : root });
     if (!child.stdin || !child.stdout || !child.stderr) throw Error('FFmpeg sem canais de controle');
+    const progress=child.stdio[4];
+    const from=selection.source;
+    if(progress&&'readable' in progress)watchProgress(progress,()=>connection?.frame(from));
     const tap = child.stdio[3];
     const closeFeed = distribute && tap && 'readable' in tap ? publishFeed(liveDir,camera,tap) : undefined;
     capture = child;
@@ -250,7 +254,10 @@ export function startCapture(selection: Selection): Promise<boolean> {
     // Forward only the fixed marker. Cloud library and camera diagnostics may contain secrets.
     if (feed?.stderr) {
       createInterface({ input: feed.stderr }).on('line', line => {
-        if (line === 'ALERTA_YOOSEE_SESSAO') console.error(camera, line);
+        if (['ALERTA_YOOSEE_SESSAO','ALERTA_YOOSEE_REDE','ALERTA_YOOSEE_CAMERA'].includes(line)) {
+          connection?.failure(diagnostic(line,from));
+          console.error(camera,line);
+        }
       });
     }
     feed?.on('error', () => child.kill('SIGTERM'));
@@ -275,6 +282,7 @@ export function startCapture(selection: Selection): Promise<boolean> {
       finish();
     };
     watchRecorderErrors(child.stderr,failRecording,line=>{
+      connection?.failure(diagnostic(line,from));
       if (line.includes('unknown timestamp')) console.error(camera, 'Pacote sem timestamp');
       if (process.env.SENTINELA_TERMUX==='1' && line && !line.includes('://') && !line.includes('@'))
         console.error(camera,'FFmpeg',line.slice(0,180));
@@ -335,6 +343,8 @@ export async function runRecorder() {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   const selection = new Selection(settings().mode);
+  const connection=new Connection(cameraDir);
+  const heartbeat=setInterval(()=>connection.tick(),5000);
   let lastRetention = 0;
   const uploadTimer = setInterval(async () => {
     try {
@@ -354,9 +364,15 @@ export async function runRecorder() {
   }, 30000);
   try {
     while (!stopping) {
-      if (localStatus().bytes > maxSpoolBytes) { await new Promise(r => setTimeout(r, 30000)); continue; }
+      if (localStatus().bytes > maxSpoolBytes) {
+        connection.failure('storage');
+        connection.retry(selection.source,Date.now()+30000);
+        await new Promise(r=>setTimeout(r,30000));
+        continue;
+      }
       let restored = false;
-      try { restored = await startCapture(selection); }
+      connection.attempt(selection.source);
+      try { restored = await startCapture(selection,connection); }
       catch (error) { console.error(error instanceof Error ? error.message : error); }
       if (!stopping) {
         const wait = recordingOnly ? 2000 : selection.retry(restored);
@@ -366,12 +382,13 @@ export async function runRecorder() {
             if (stopping || Date.now() >= until) { clearInterval(timer); resolve(); }
           }, 250);
           const until = Date.now() + wait;
+          connection.retry(selection.source,until);
         });
       }
     }
     // Finish the current group only. Remaining uploads resume on restart.
     if (uploadTask) await uploadTask;
-  } finally { clearInterval(uploadTimer); clearInterval(capacityTimer); }
+  } finally { clearInterval(heartbeat); connection.stop(); clearInterval(uploadTimer); clearInterval(capacityTimer); }
 }
 
 // The panel-only build imports the reader without the recorder entry point.

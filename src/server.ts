@@ -1,3 +1,4 @@
+import {serviceHealth,termux} from './termux.js';
 import {playerRoutes,playerConfigured,ptzStatus} from './player-ptz.js';
 import {ptzTarget} from './ptz.js';
 import {archiveRoutes} from './archive.js';
@@ -125,7 +126,8 @@ server.post('/api/logout', async (_request, reply) => {
 server.get('/api/me', async request => ({ username: loginUsername(request.protocol==='https'), needsSetup: trial || (demo?!demoComplete():!fs.existsSync(path.join(root,'data','source.json'))) }));
 server.get('/api/dashboard', async (_request,reply)=>{
   reply.header('Cache-Control','private, no-store');
-  return systemSummary(dataDir);
+  const [summary,services]=await Promise.all([systemSummary(dataDir),termux?serviceHealth(dataDir,profiles()):undefined]);
+  return {...summary,services};
 });
 server.get<{Params:{id:string}}>('/api/dashboard/:id/frame',async (request,reply)=>{
   reply.header('Cache-Control','private, no-store');

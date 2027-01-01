@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
+import {progressArgs,watchProgress} from '../src/connection.js';
 import {chromium} from 'playwright';
 import {SharedHls,teeOutput,publishFeed,type Quality} from '../src/shared-live.js';
 
@@ -16,14 +17,18 @@ const pool=new SharedHls(dir,500,'127.0.0.1');
 const stamp=Array.from({length:10},(_,i)=>
   "drawbox=x="+32*i+":y=0:w=32:h=32:color=white:t=fill:enable='mod(floor(n/"+2**i+"),2)'");
 const epoch=Date.now();
-const source=spawn('ffmpeg',['-v','error','-re','-f','lavfi','-i',
+const source=spawn('ffmpeg',['-v','error',...progressArgs,'-re','-f','lavfi','-i',
   ['testsrc2=size=320x180:rate=10','drawbox=x=0:y=0:w=320:h=32:color=black:t=fill',...stamp].join(','),
   '-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','120','-map','0:v','-map','1:a',
   '-flags:v','+global_header','-c:v','libx265','-x265-params','pools=1:bframes=0:log-level=error',
   // Round source timestamps to milliseconds as in a Matroska replay.
   '-g','10','-preset','ultrafast','-tune','zerolatency','-af','asettb=1/1000','-c:a','aac',...teeOutput(60)],
-  {cwd:dir,stdio:['pipe','ignore','inherit','pipe']});
+  {cwd:dir,stdio:['pipe','ignore','inherit','pipe','pipe']});
 const done=once(source,'close');
+const progress=source.stdio[4];
+assert.ok(progress && 'readable' in progress);
+let advances=0;
+watchProgress(progress,()=>advances++);
 const tap=source.stdio[3];
 assert.ok(tap && 'readable' in tap);
 const stop=publishFeed(dir,'test',tap);
@@ -176,6 +181,7 @@ try{
   assert.equal((await done)[0],0);
   const files=fs.readdirSync(dir).filter(f=>f.endsWith('.mkv'));
   assert.ok(files.length);
+  assert.ok(advances>=2,'FFmpeg deve informar avanço real dos quadros');
   for(const file of files){
     const streams=probe(path.join(dir,file));
     console.log(streams);

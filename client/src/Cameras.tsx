@@ -1,8 +1,10 @@
+import {Signal,ConnectionHistory,type ConnectionInfo} from './Diagnostics';
 import {useEffect,useRef,useState} from 'react';
 import {Cctv, ChevronRight, Cloud, CloudCheck, CloudOff, CloudUpload, RefreshCw, Radio, Cable, Workflow, Check, CircleCheck, Clock3, Power, Pencil, Pause} from 'lucide-react';
 
 type Mode = 'auto'|'rtsp'|'yoosee';
 export type Device = {
+  connection?:ConnectionInfo; observedAt?:number;
   simulated?:boolean; playerPtz?:string; localPtz?:boolean; sharedLive?:{viewers:number;encoders:number;rtc?:boolean}; id:string; name:string; autostart:boolean;unsent:number; active:boolean; recording:boolean; mode:Mode; modes:Mode[];
   source?:Mode; latest?:number; lastUpload?:string; pending:number; drive:boolean; retries:number|null;
   history:{type:string;source?:Mode;at:number}[];
@@ -103,6 +105,7 @@ export function Cameras({stale,all,choose,device:d,reload,go}:Props){
     </div>
     <div className="manage-grid">
       <section className="surface"><h2><Cable size={19}/>Conexão</h2>
+        <Signal device={d} stale={stale}/>
         <div className="mode-list">{(['auto','rtsp','yoosee'] as Mode[]).map(m=>{
           const Icon=formats[m],enabled=d.modes.includes(m);
           return <button key={m} aria-pressed={mode===m} disabled={!enabled||locked||editing} onClick={()=>{setMode(m);setMessage('');}}>
@@ -126,7 +129,7 @@ export function Cameras({stale,all,choose,device:d,reload,go}:Props){
         <div className="stat-line">Reconexões<strong>{d.retries??'Indisponível'}</strong></div>
         <div className="stat-line">Última gravação<strong>{d.latest?when(d.latest):'Sem registro'}</strong></div>
         {d.history.length?d.history.map((e,i)=><div className="activity" key={i}><time>{time(e.at)}</time><span>{events[e.type]}{e.source?' · '+labels[e.source]:''}</span></div>):<p>Sem eventos na última hora.</p>}
-      </section></div>
+      </section><ConnectionHistory info={d.connection}/></div>
     </div>
     <section className="all-controls"><div><h2>Todas as câmeras</h2><p>Interrompe a gravação e os envios de todas as câmeras.</p></div>
       <button disabled={!hasActiveCamera||locked||editing} onClick={()=>setConfirm('pause')}><Pause size={16}/>Pausar todas</button>

@@ -16,6 +16,7 @@ function rows():Row[]{
   ];
   return [{name:'Sala',id:'sala',mode:'rtsp',host:'',deviceId:''}];
 }
+const outageStart=Date.now();
 const changes=new Map<string,{active?:boolean;autostart?:boolean;name?:string;mode?:string}>();
 const panelRows=()=>rows().map(({id,name,mode},i)=>({
   id,name,mode,modes:i===0?['auto','rtsp','yoosee']:[mode],active:true,autostart:true,...changes.get(id)
@@ -33,14 +34,24 @@ export function demoApi(req:FastifyRequest,reply:FastifyReply){
       if(!fs.existsSync(asset))return reply.code(404).send();
       return reply.type(mime).send(fs.createReadStream(asset));
     };
-    if(route==='GET /api/dashboard')return reply.send({android:true,uptime:184320,battery:{percent:62,plugged:false,rate:5.6,at:now,temperature:33.2},batteryHistory:Array.from({length:289},(_,i)=>{
+    const elapsed=(now-outageStart)%120000;
+    const offline=process.env.SENTINELA_DEMO_OUTAGE==='1'&&elapsed<60000;
+    if(route==='GET /api/dashboard')return reply.send({services:['manager','web','guard','alerts','rec-sala','rec-camera2'].map(unit=>({
+      unit,status:panelRows().some(d=>unit==='rec-'+d.id&&!d.active)?'paused':'running'
+    })),android:true,uptime:184320,battery:{percent:62,plugged:false,rate:5.6,at:now,temperature:33.2},batteryHistory:Array.from({length:289},(_,i)=>{
       const h=i/12;
       const percent=h<8?78-h*5:h<12?38+(h-8)*10:h<21?78:(78-(h-21)*16/3);
       return {at:now-(288-i)*300000,percent:Math.round(percent),plugged:h>=8&&h<21,temperature:Math.round((33.2+Math.sin(h*Math.PI/3)*1.8+(h>=8&&h<12?4:0))*10)/10};
     }),
       storage:{free:42*2**30,total:128*2**30},memory:{free:1.6*2**30,total:4*2**30}});
     if(route==='GET /api/cameras')return reply.send(panelRows().map((camera,i)=>({
-      ...camera,recording:camera.active,drive:true,source:camera.mode,pending:0,unsent:i===1?2:0,
+      ...camera,recording:camera.active&&!(offline&&i===1),observedAt:now,
+      connection:{last:offline&&i===1?now-elapsed-65000:now-2000,reason:offline&&i===1?'session':'unknown',
+        ...(offline&&i===1?{next:'yoosee',retryAt:now-elapsed+60000}:{}),
+        gaps:[...(process.env.SENTINELA_DEMO_OUTAGE==='1'&&i===1&&camera.active?
+          [{start:now-elapsed-65000,source:'yoosee',reason:'session',...(offline?{}:{end:now-elapsed+60000,returned:'yoosee'})}]:[]),
+          {start:sampleTime-390000,end:sampleTime-310000,source:'rtsp',returned:'yoosee',reason:'camera'}]},
+      drive:true,source:camera.mode,pending:0,unsent:i===1?2:0,
       latest:camera.active?now-3000:null,lastUpload:iso(minute-(i+2)*60000),retries:0,
       history:[{type:'upload',at:minute-(i+2)*60000}],simulated:true
     })));

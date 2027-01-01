@@ -1,3 +1,4 @@
+import {Signal,ServiceHealth,type Service} from './Diagnostics';
 import {useEffect,useState} from 'react';
 import {Battery, BatteryCharging, BatteryWarning, CloudCheck, CloudOff, CloudUpload, Clock3, HardDrive, MemoryStick, Radio, RefreshCw, Settings2, Timer, VideoOff} from 'lucide-react';
 import type {Device} from './Cameras';
@@ -6,7 +7,7 @@ import {api} from './api';
 
 type Capacity={total:number;free:number};
 type Charge=Sample & {rate:number|null};
-type Summary={batteryHistory:Sample[];battery:Charge|null;storage:Capacity|null;memory:Capacity|null;uptime:number;android:boolean};
+type Summary={services?:Service[];batteryHistory:Sample[];battery:Charge|null;storage:Capacity|null;memory:Capacity|null;uptime:number;android:boolean};
 type Open=(page:'live'|'playback'|'cameras',id?:string)=>void;
 const time=(at:number|string)=>new Date(at).toLocaleTimeString('pt-BR',{hour12:false,timeZone:'America/Sao_Paulo'});
 const gb=(n:number)=>(n/2**30).toLocaleString('pt-BR',{maximumFractionDigits:1})+' GB';
@@ -42,7 +43,8 @@ function CameraTile({camera:d,cycle,open,stale}:{camera:Device;cycle:number;open
   const Upload=stale||!d.drive?CloudOff:d.pending||d.unsent?CloudUpload:CloudCheck;
   const sync=stale?'Drive sem atualização':!d.drive?'Drive não configurado':d.pending?d.pending+(d.pending===1?' bloco pendente':' blocos pendentes'):
     d.unsent?d.unsent+(d.unsent===1?' trecho a enviar':' trechos a enviar'):d.lastUpload?'Drive atualizado às '+time(d.lastUpload):'Drive sem envios';
-  const state=stale?'Sem atualização':d.recording?'Gravando':d.active?'Conectando':'Pausada';
+  const source=d.source==='rtsp'?' · RTSP':d.source==='yoosee'?' · Yoosee':'';
+  const state=stale?'Sem atualização':d.recording?'Gravando'+source:d.active?'Conectando':'Pausada';
   return <article className="camera-tile">
     <button className="recent-shot" aria-label={'Abrir '+d.name+' ao vivo'} onClick={()=>open('live',d.id)}>
       <Snapshot id={d.id} cycle={cycle}/>
@@ -50,6 +52,7 @@ function CameraTile({camera:d,cycle,open,stale}:{camera:Device;cycle:number;open
     </button>
     <div className="tile-details">
       <div><h2>{d.name}</h2>
+        <Signal device={d} stale={stale}/>
         <span className={'tile-sync '+(stale||d.pending||d.unsent||!d.drive?'waiting':'')} title={d.lastUpload?'Último envio às '+time(d.lastUpload):undefined}>
           <Upload size={16}/>{sync}
         </span>
@@ -127,6 +130,7 @@ export function Dashboard({devices,stale,reload,open}:{devices:Device[];stale:bo
         <Resource label="Memória" value={summary.memory} ram/>
         <div className="health-item"><dt><Timer size={18}/>Painel ativo há</dt><dd><strong>{uptime(summary.uptime)}</strong></dd></div>
       </dl>}
+      {summary?.services&&<ServiceHealth rows={summary.services} devices={devices}/>}
       {summary?.android&&<details className="battery-history"><summary>Histórico da bateria</summary><BatteryChart samples={summary.batteryHistory??[]}/></details>}
     </section>
   </main>;

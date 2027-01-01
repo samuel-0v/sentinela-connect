@@ -1,5 +1,5 @@
 """Recebe a Sala por relay público em segmentos locais privados."""
-import asyncio, ipaddress, logging, os, sys, time, types
+import asyncio, errno, socket, ipaddress, logging, os, sys, time, types
 from pathlib import Path
 
 os.umask(0o077)
@@ -30,6 +30,8 @@ async def record(folder, continuous=False, stream=False):
             raise
         device_id = int(os.getenv("YOOSEE_DEVICE_ID") or (root / "sala-id.txt").read_text().strip())
         camera = next((d for d in session.devices if d.device_id == device_id), None)
+        if camera is not None and not camera.online:
+            print("ALERTA_YOOSEE_CAMERA", file=sys.stderr, flush=True)
         if camera is None or not camera.online:
             raise RuntimeError("Câmera indisponível no Yoosee")
         ptz_task = None
@@ -90,6 +92,11 @@ async def record(folder, continuous=False, stream=False):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--stream":
-        asyncio.run(record(None, continuous=True, stream=True))
+        try:
+            asyncio.run(record(None, continuous=True, stream=True))
+        except OSError as error:
+            if isinstance(error, socket.gaierror) or error.errno in (errno.ENETDOWN, errno.ENETUNREACH):
+                print("ALERTA_YOOSEE_REDE", file=sys.stderr, flush=True)
+            raise
     else:
         asyncio.run(record(Path(sys.argv[1]).resolve(), "--continuous" in sys.argv))

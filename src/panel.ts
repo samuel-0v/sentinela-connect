@@ -1,3 +1,4 @@
+import {readConnection} from './connection.js';
 import {termux,termuxState,termuxControl} from './termux.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,7 +53,9 @@ export async function overview(id: string) {
   const files = (fs.existsSync(minutes) ? fs.readdirSync(minutes) : []).filter(f=>/^\d{8}T\d{6}Z\.mkv$/.test(f)).sort();
   const newest = files.at(-1);
   const modified = newest && fs.statSync(path.join(minutes,newest),{throwIfNoEntry:false})?.mtimeMs;
-  const recording = active && !!modified && Date.now()-modified < 45000 && last?.type!=='retry';
+  const connection=readConnection(dir);
+  const tracked=active&&connection&&!connection.stopped;
+  const recording=tracked ? !!connection.last&&!connection.next&&Date.now()-connection.last<45000&&!!modified&&Date.now()-modified<45000 : active && !!modified && Date.now()-modified < 45000 && last?.type!=='retry';
   const uploads: Record<string,{at:string}> = fs.existsSync(receipt) ? JSON.parse(fs.readFileSync(receipt,'utf8')) : {};
   const lastUpload = Object.values(uploads).map(x=>x.at).sort().at(-1);
   const pending = new Set<number>();
@@ -67,8 +70,8 @@ export async function overview(id: string) {
       if (!active || Date.now()>block+width+30000) pending.add(block);
     }
   }
-  return {id,unsent,autostart:boot.stdout.trim()==="enabled",name:config.name || (id==='sala'?'Sala':id==='camera2'?'Câmera 2':id),active,recording,mode:config.mode,modes,
-    source:active && last?.type!=='retry'? last?.source:null, latest:modified || null, lastUpload, pending:pending.size,
+  return {id,connection,observedAt:Date.now(),unsent,autostart:boot.stdout.trim()==="enabled",name:config.name || (id==='sala'?'Sala':id==='camera2'?'Câmera 2':id),active,recording,mode:config.mode,modes,
+    source:tracked&&recording?connection.source:active && last?.type!=='retry'? last?.source:null, latest:modified || null, lastUpload, pending:pending.size,
     drive:fs.existsSync(path.join(dataDir,'google-token.json')), retries:log?history.filter(e=>e.type==='retry').length:null,
     history:history.filter(e=>e.type!=='record').slice(0,6)};
 }

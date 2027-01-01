@@ -58,3 +58,32 @@ export async function termuxControl(id:string,action:string){
     await new Promise(resolve=>setTimeout(resolve,100));
   await exec('sv',['-w','30',action,dir],{timeout:35000});
 }
+
+export async function serviceHealth(directory:string,ids:string[]){
+  const manager=path.join(directory,'supervisor.pid');
+  let supervision='unknown';
+  try {
+    const pid=fs.readFileSync(manager,'utf8').trim();
+    if(/^\d+$/.test(pid)){
+      const args=fs.readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0');
+      supervision=args.slice(0,2).some(a=>path.basename(a)==='runsvdir') &&
+        ['services','web-supervision','web-recovery'].some(dir=>args.includes(path.join(directory,dir)))?'running':'missing';
+    }
+  }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')supervision='missing'}
+  const units=['web','guard','alerts',...ids.map(id=>'rec-'+cameraKey(id))];
+  const rows=await Promise.all(units.map(async unit=>{
+    const folder=path.join(directory,'services',unit);
+    let status='unknown';
+    if(!fs.existsSync(path.join(folder,'run')))status='missing';
+    else try{
+      const {stdout}=await exec('sv',['status',folder],{timeout:2000});
+      if(stdout.startsWith('run:'))status='running';
+      if(stdout.startsWith('down:'))status=fs.existsSync(path.join(folder,'down'))?'paused':'down';
+    }catch(error){
+      const result=error as {stdout?:string;stderr?:string};
+      if([result.stdout,result.stderr].some(v=>v?.includes('runsv not running')))status='unsupervised';
+    }
+    return {unit,status};
+  }));
+  return [{unit:'manager',status:supervision},...rows];
+}

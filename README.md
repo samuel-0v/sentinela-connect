@@ -174,7 +174,7 @@ No Termux, use `sv status "$HOME/sentinela-connect/data/services/alerts"`.
 Os testes usam uma entrega simulada e dados temporários. Para executá-los,
 rode `python3 -B deploy/termux/test_alerts.py` e `npm test`.
 
-### Demonstração do painel 3.7 · Beiral Luz
+### Demonstração do painel 3.8 · Beiral Luz
 
 O símbolo com uma casa verde e o texto “Local” identificam o Connect. A marca,
 os ícones e as fontes ficam em `client/public/assets/beiral/`. O painel e o
@@ -272,6 +272,46 @@ das últimas 24 horas. A seção do gravador mostra o consumo fora da tomada e
 a autonomia estimada. Em **Alertas → Preferências**, selecione os avisos de
 energia, temperatura e lacunas nas gravações. Consulte os [critérios do
 monitor](deploy/termux/README.md#histórico-e-novos-eventos-da-versão-35).
+
+### Connect Local 3.8.0 no notebook
+
+Para simular uma câmera indisponível no painel, execute `npm run build` e
+`SENTINELA_DEMO_OUTAGE=1 PORT=8770 npm run demo:panel`. A segunda câmera
+alterna entre falha e recuperação a cada minuto. Em **Início** expanda
+**Serviços do gravador**. Em **Câmeras** consulte **Interrupções de vídeo**.
+
+O gravador observa o avanço dos quadros do FFmpeg, sem decodificar o vídeo
+novamente. Guarda até 30 interrupções por câmera em `connection.json` privado,
+com horário de Brasília na interface. Após 45 s sem avanço, conta a partir
+da última imagem ou do início da tentativa se ainda não houve imagem.
+O marcador de atividade em disco é atualizado a cada 15 s durante a captura
+regular. Uma interrupção abrupta do processo pode reduzir a precisão do horário.
+A contagem usa o prazo agendado pelo gravador. A origem atual aparece na
+miniatura. Sem evidência suficiente a causa permanece desconhecida.
+
+No Termux, o guard aguarda pelo menos 30 s sem supervisor. Verifica os processos,
+os bloqueios do runit e a pausa do serviço antes de supervisionar só o painel.
+Um painel órfão só recebe SIGTERM após duas verificações de identidade, incluindo
+o vínculo com seu logger. Se o runsv ainda está ativo ou a situação é ambígua,
+a recuperação aguarda. Isso depende do próprio guard estar rodando.
+O arquivo `data/web-recovery.disabled` suspende novas tentativas de recuperação.
+O recurso não reinicia o Termux inteiro se o Android o encerrar.
+
+#### Preparação e reversão da manutenção
+
+1. No notebook execute `bash deploy/termux/package-maintenance.sh` com o cache npm
+   preenchido. Valide com `node --import tsx scripts/test-panel-package.ts --maintenance`.
+   O pacote incremental de painel sozinho não atualiza os gravadores.
+2. Após autorização, conferir SHA-256 e espaço livre, extrair em pasta privada
+   separada no aparelho e validar Node, FFmpeg, runit e a demonstração local.
+   Preservar a instalação anterior, inclusive as dependências, para reversão.
+3. Suspender a recuperação durante a manutenção. Trocar código e dependências
+   por diretório preparado, preservando configurações, perfis, segredos, arquivos
+   de mídia e serviços locais. Verificar primeiro o painel e depois o guard.
+4. Ativar um gravador por vez após fechar o segmento, conferindo novos blocos,
+   áudio, origem e vídeo ao vivo antes de prosseguir. Pode haver uma breve lacuna
+   por câmera. Reativar a recuperação e verificar os serviços. Se falhar,
+   restaurar código e dependências anteriores e reiniciar só os serviços afetados.
 
 ### Connect Local 3.7.5 no notebook
 

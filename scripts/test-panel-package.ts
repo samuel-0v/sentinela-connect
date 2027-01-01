@@ -2,17 +2,25 @@ import {strict as assert} from 'node:assert';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'node:net';
 
 // Only run the local build, in a new directory with its own synthetic login.
 const version=JSON.parse(readFileSync('package.json','utf8')).version;
-const archive='sentinela-panel-'+version+'.tar.gz';
+const maintenance=process.argv.includes('--maintenance');
+const archive=(maintenance?'sentinela-maintenance-':'sentinela-panel-')+version+'.tar.gz';
 execFileSync('sha256sum',['-c',archive+'.sha256'],{cwd:'data'});
 const entries=execFileSync('tar',['-tzf','data/'+archive],{encoding:'utf8'}).trim().split('\n');
 assert(entries.includes('src/server.js')&&entries.includes('dist/index.html'));
-assert(entries.every(name=>!name.includes('..')&&(name==='alerts.py'||name==='src/server.js'||name.startsWith('dist/'))));
+const extras=['guard.py','install-guard.sh','start.sh','src/','src/recording.js','src/yoosee.py','package.json','package-lock.json'];
+assert(entries.every(name=>!name.split('/').includes('..')&&(name==='alerts.py'||name==='src/server.js'||name.startsWith('dist/')||
+  (maintenance&&(extras.includes(name)||name.startsWith('node_modules/'))))));
+if(maintenance){
+  assert(extras.every(name=>entries.includes(name)));
+  assert(!entries.some(name=>/node_modules\/(glob|minimatch|@fastify\/static)\//.test(name)||name.endsWith('.node')));
+}
 const listener=createServer();
 listener.listen(0,'127.0.0.1');
 await once(listener,'listening');
@@ -21,10 +29,14 @@ assert(addr&&typeof addr==='object');
 const origin='http://127.0.0.1:'+addr.port;
 listener.close();
 await once(listener,'close');
-const dir=mkdtempSync(resolve('data','panel-smoke-'));
+const dir=mkdtempSync(resolve(maintenance?tmpdir():'data','panel-smoke-'));
 try{
   execFileSync('tar',['-xzf','data/'+archive,'-C',dir]);
   assert.deepEqual(readFileSync(resolve(dir,'alerts.py')),readFileSync('deploy/termux/alerts.py'));
+  if(maintenance){
+    for(const file of ['guard.py','install-guard.sh','start.sh','src/yoosee.py','package.json','package-lock.json'])
+      assert.deepEqual(readFileSync(resolve(dir,file)),readFileSync(file.endsWith('.sh')||file==='guard.py'?'deploy/termux/'+file:file));
+  }
   const child=spawn(process.execPath,['src/server.js','--demo','--panel-demo'],{
     cwd:dir,env:{PATH:process.env.PATH,PORT:String(addr.port)},stdio:'inherit'
   });
